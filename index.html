@@ -775,6 +775,33 @@ html.gated body > *:not(.gate) { visibility: hidden; }
 #who-out { margin-left: 4px; padding: 4px 10px; font-size: 12.5px; }
 @media (max-width: 720px) { .who #who-text { max-width: 150px; overflow: hidden; text-overflow: ellipsis; } }
 
+/* the time clock in the top bar (rules T1 to T6) */
+.clock-box { display: inline-flex; align-items: center; gap: 8px; }
+.clock-box:empty { display: none; }
+.clock-on { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--laser, currentColor); color: var(--laser, inherit); font: 600 12px/1.2 var(--font); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.clock-on b { font-weight: 700; }
+.clock-on::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.clock-on.warn { border-color: var(--warn); color: var(--warn); }
+@media (prefers-reduced-motion: no-preference) { .clock-on:not(.warn)::before { animation: clock-beat 2.4s ease-in-out infinite; } }
+@keyframes clock-beat { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+#tm-body > * + * { margin-top: 14px; }
+#tm-body .tbl td.num, #tm-body .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+#tm-body .tbl tfoot td { font-weight: 600; border-top: 1px solid var(--rule); }
+#tm-body > .note { margin: 14px 0 0; }
+#tm-body > .note + .note { margin-top: 8px; }
+#tm-body .tbl td b { white-space: nowrap; }
+/* on the website the badge holds a name, the clock and the way out: let it fold onto a second line */
+#who { flex-wrap: wrap; row-gap: 6px; min-width: 0; max-width: 100%; }
+.clock-box { flex-wrap: wrap; row-gap: 6px; min-width: 0; max-width: 100%; }
+.clock-on { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* People: the box where a master makes a login (rule R3) */
+.pp-add { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+.pp-add .field { margin: 0; min-width: 0; }
+.pp-add input, .pp-add select { width: 100%; }
+@media (max-width: 860px) { .pp-add { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pp-add .btn { grid-column: 1 / -1; } }
+@media (max-width: 480px) { .pp-add { grid-template-columns: minmax(0, 1fr); } }
+
 </style>
 </head>
 <body>
@@ -836,12 +863,21 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
 
   /* ---- small helpers ---- */
   function err(code, message) { var e = new Error(message || code); e.code = code; return e; }
+  async function callPeople(body) {
+    var r = await sb.functions.invoke('people', { body: body });
+    if (!r.error) return r.data;
+    var code = 'unavailable';
+    try { var res = r.error.context; if (res && typeof res.json === 'function') { var j = await res.json(); if (j && j.error) code = String(j.error); } } catch (e) { /* no answer to read: unavailable */ }
+    throw err(code, r.error.message);
+  }
   // What went wrong, in the codes the page already explains. `known` = the record was there a moment ago.
   function toErr(e, known) {
     var c = (e && e.code) || '', m = String((e && e.message) || '');
     if (c === '42501' || /row-level security|permission denied|forbidden/i.test(m)) return err('forbidden', m);
     if (c === 'P0002') return err(known ? 'forbidden' : 'not_found', m);
     if (c === '54000') return err('full', m);
+    if (c === '22023') return err('bad_value', m);
+    if (c === 'PGRST202' || c === '42883' || /could not find the function/i.test(m)) return err('missing', m);      // the database does not have that function (yet)
     if (c === 'PGRST301' || c === 'PGRST303' || /jwt/i.test(m)) return err('revoked', m);
     return err('unavailable', m);
   }
@@ -915,9 +951,12 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   }
   // A teammate's change. The message only says which record and its new revision; the record itself is fetched,
   // because a large record does not fit in the message.
-  var down = false;
+  var down = false, workSubs = [], workTimer = 0;
+  // the time clock's records are not kept in a cache: whoever shows them is told to ask again
+  function workPing() { if (workTimer) return; workTimer = setTimeout(function () { workTimer = 0; workSubs.slice().forEach(function (fn) { try { fn(); } catch (e) { setTimeout(function () { throw e; }, 0); } }); }, 1200); }
   function onChange(p) {
     var row = p && p.new && p.new.id ? p.new : p && p.old, c = row && cols[row.col];
+    if (row && row.col === 'work') { workPing(); return; }
     if (!c || !c.ok) return;
     if (p.eventType === 'DELETE') { drop(c, row.id); mark(c); return; }
     var have = c.rows[row.id];
@@ -926,7 +965,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   }
   function listen() {
     sb.channel('tracker-docs').on('postgres_changes', { event: '*', schema: 'public', table: 'docs' }, onChange).subscribe(function (status) {
-      if (status === 'SUBSCRIBED') { if (down) resyncAll(); down = false; }
+      if (status === 'SUBSCRIBED') { if (down) { resyncAll(); workPing(); } down = false; }
       else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') down = true;
     });
     // a safety net for a message that never came: when the tab comes back, when the network does, and once a minute
@@ -1070,7 +1109,25 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       var r = await sb.rpc('set_my_name', { p_name: String(name || '') });
       if (r.error) throw toErr(r.error, true);
       me.name = String(name || '').slice(0, 80);
-    }
+    },
+    /* R3: a master makes a login for a teammate, or sets a new password for one. The project's "people" function
+       does it: it asks the database whether the caller is a master before it uses the project's secret key, which
+       is kept on Supabase's side and is never in this page. No email is sent; the login works at once. */
+    addPerson: function (p) { return callPeople({ action: 'create', name: p.name, email: p.email, password: p.password, role: p.role }); },
+    setPassword: function (id, password) { return callPeople({ action: 'password', id: id, password: password }); },
+    /* The time clock (rules T1 to T6). The database stamps the times and adds up the counts; the page only asks.
+       clock(from, to): the records of those days (today when left out) and every open shift, with the database's
+       own time: { now, today, rows }. A master gets everyone's, anyone else their own. */
+    clock: async function (from, to) {
+      var r = await sb.rpc('work_report', { p_from: from || null, p_to: to || null });
+      if (r.error) throw toErr(r.error, true);
+      return r.data || { now: new Date().toISOString(), today: '', rows: [] };
+    },
+    clockIn: async function () { var r = await sb.rpc('clock_in'); if (r.error) throw toErr(r.error, true); return r.data; },
+    clockOut: async function () { var r = await sb.rpc('clock_out'); if (r.error) throw toErr(r.error, true); return r.data; },
+    workAdd: async function (counts) { var r = await sb.rpc('work_add', { p_counts: counts }); if (r.error) throw toErr(r.error, true); },
+    closeShift: async function (id, iso) { var r = await sb.rpc('shift_close', { p_id: id, p_out: iso }); if (r.error) throw toErr(r.error, true); },
+    onWork: function (fn) { workSubs.push(fn); return function () { var i = workSubs.indexOf(fn); if (i >= 0) workSubs.splice(i, 1); }; }
   };
 
   /* ---- the sign-in gate -------------------------------------------------------------------------------------- */
@@ -2595,7 +2652,82 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     return target;
   }
 
+  /* ---- the time clock (rules T1 to T6): what the website's shift records add up to ----
+     A record is one shift on the clock ({kind:'shift', in, out}) or one day's work off the clock ({kind:'free'}).
+     Both carry n: how many of each kind of work the page counted for that person. */
+  var WORK_KINDS = [
+    { k: 'arrived', label: 'Received', one: 'received', many: 'received', card: true },
+    { k: 'labels', label: 'Stickers', one: 'sticker', many: 'stickers' },
+    { k: 'list', label: 'List scans', one: 'list scan', many: 'list scans', card: true },
+    { k: 'auction', label: 'Auction scans', one: 'auction scan', many: 'auction scans', card: true },
+    { k: 'bought', label: 'Purchases', one: 'purchase', many: 'purchases' },
+    { k: 'streams', label: 'Stream files', one: 'stream file', many: 'stream files' }
+  ];
+  // "120 received, 120 stickers, 300 auction scans"
+  function workWords(n) { return WORK_KINDS.filter(function (K) { return workCount(n, K.k); }).map(function (K) { var v = workCount(n, K.k); return v.toLocaleString('en-US') + ' ' + (v === 1 ? K.one : K.many); }).join(', '); }
+  var STALE_MIN = 16 * 60;      // T4: a shift still open after 16 hours was forgotten
+  function fmtDur(mins) { mins = Math.max(0, Math.round(mins || 0)); var h = Math.floor(mins / 60), m = mins % 60; return h ? h + 'h ' + String(m).padStart(2, '0') + 'm' : m + 'm'; }
+  function workCount(n, k) { var v = n && Number(n[k]); return v > 0 && isFinite(v) ? Math.floor(v) : 0; }
+  // T5: "cards handled" is received + scanned to a list + scanned to an auction. A sticker is the same card again.
+  function workCards(n) { return WORK_KINDS.reduce(function (s, K) { return s + (K.card ? workCount(n, K.k) : 0); }, 0); }
+  function workRow(d, nowMs) {
+    var shift = d.kind === 'shift', tin = shift ? Date.parse(d.in) : NaN, last = d.last ? Date.parse(d.last) : NaN;
+    var open = shift && !d.out, stale = false, end = shift && d.out ? Date.parse(d.out) : NaN;
+    if (open && !isNaN(tin)) {
+      end = Math.max(tin, nowMs);
+      if (nowMs - tin > STALE_MIN * 60000) { stale = true; end = isNaN(last) ? tin : Math.max(tin, last); }      // counted to the last work, like a late clock-out
+    }
+    var mins = shift && !isNaN(tin) && !isNaN(end) ? Math.max(0, (end - tin) / 60000) : 0, n = {};
+    WORK_KINDS.forEach(function (K) { var v = workCount(d.n, K.k); if (v) n[K.k] = v; });
+    return { id: d.id || '', uid: d.uid || '', name: d.name || '', role: d.role || '', day: d.day || '', shift: shift, open: open && !stale, stale: stale,
+      late: !!d.late, fixed: !!d.fixed, in: shift ? d.in || '' : '', out: shift ? d.out || '' : '', last: d.last || '', mins: mins, n: n, cards: workCards(n) };
+  }
+  function perHour(cards, mins) { return mins >= 6 && cards > 0 ? Math.round(cards / (mins / 60)) : null; }
+  /* What a span of days adds up to. rows: the records as work_report gives them (it also sends every open shift,
+     whatever its day). people: optional [{id, name, role}], so a person with a login and no work still gets a line.
+     today: the business's own work day, as work_report gives it. */
+  function workSummary(rows, nowIso, from, to, people, today) {
+    var nowMs = Date.parse(nowIso), all = (rows || []).map(function (d) { return workRow(d, nowMs); });
+    // a shift belongs to the work day it began on; while it is still running it also counts in a span that reaches today
+    var inSpan = all.filter(function (r) { return (r.day >= from && r.day <= to) || (r.open && !!today && to >= today && r.day < from); });
+    var by = {}, order = [], names = {};
+    (people || []).forEach(function (p) { names[p.id] = p; });
+    var person = function (uid, name, role) {
+      if (!by[uid]) { by[uid] = { uid: uid, name: (names[uid] && names[uid].name) || name, role: (names[uid] && names[uid].role) || role, shifts: 0, mins: 0, n: {}, cards: 0, onClock: 0, free: 0, open: null, stale: 0, last: '' }; order.push(uid); }
+      return by[uid];
+    };
+    inSpan.forEach(function (r) {
+      var P = person(r.uid, r.name, r.role);
+      if (r.shift) { P.shifts++; P.mins += r.mins; P.onClock += r.cards; if (r.stale) P.stale++; } else P.free += r.cards;
+      Object.keys(r.n).forEach(function (k) { P.n[k] = (P.n[k] || 0) + r.n[k]; });
+      P.cards += r.cards;
+      if (r.last > P.last) P.last = r.last;
+    });
+    (people || []).forEach(function (p) { if (p.role && p.role !== 'none' && p.role !== 'master' && p.active !== false) person(p.id, p.name, p.role); });
+    all.forEach(function (r) { if (r.open && by[r.uid]) by[r.uid].open = r; });
+    var list = order.map(function (u) { var P = by[u]; P.perHour = perHour(P.onClock, P.mins); return P; });
+    list.sort(function (a, b) { return b.cards - a.cards || b.mins - a.mins || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+    var total = { shifts: 0, mins: 0, n: {}, cards: 0, onClock: 0 };
+    list.forEach(function (P) { total.shifts += P.shifts; total.mins += P.mins; total.cards += P.cards; total.onClock += P.onClock; Object.keys(P.n).forEach(function (k) { total.n[k] = (total.n[k] || 0) + P.n[k]; }); });
+    total.perHour = perHour(total.onClock, total.mins);
+    inSpan.sort(function (a, b) { return (b.in || b.day) < (a.in || a.day) ? -1 : (b.in || b.day) > (a.in || a.day) ? 1 : 0; });      // newest first
+    return { rows: inSpan, people: list, total: total,
+      onNow: all.filter(function (r) { return r.open; }).sort(function (a, b) { return a.in < b.in ? -1 : 1; }),
+      forgot: all.filter(function (r) { return r.stale; }) };
+  }
+  // the spans the report offers, counted in whole days from the business's own "today"
+  function workRange(key, today) {
+    var n = dayNum(today); if (n == null) return null;
+    var w = dayNum(weekStart(today));
+    if (key === 'yesterday') return { from: dayIso(n - 1), to: dayIso(n - 1), label: 'Yesterday' };
+    if (key === 'week') return { from: dayIso(w), to: today, label: 'This week' };
+    if (key === 'lastweek') return { from: dayIso(w - 7), to: dayIso(w - 1), label: 'Last week' };
+    if (key === 'days30') return { from: dayIso(n - 29), to: today, label: 'Last 30 days' };
+    return { from: today, to: today, label: 'Today' };
+  }
+
   return {
+    WORK_KINDS: WORK_KINDS, STALE_MIN: STALE_MIN, fmtDur: fmtDur, workCards: workCards, workWords: workWords, workRow: workRow, workSummary: workSummary, workRange: workRange, dayLabel: dayLabel,
     MAX_NUMBER: MAX_NUMBER, DEFAULT_ROLL_START: DEFAULT_ROLL_START, QUIET: QUIET,
     parseMoney: parseMoney, fmtMoney: fmtMoney, centsPlain: centsPlain, split: split,
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
@@ -3426,7 +3558,7 @@ function parseHash() {
   return VIEWS[h] ? { name: h, arg: '' } : { name: 'home', arg: '' };
 }
 // the six tabs: the screens people need less often sit under More
-var TAB_OF = { s: 'sales', a: 'home', l: 'home', lists: 'home', upload: 'home', move: 'home', bulk: 'more', help: 'more', people: 'more', p: 'more', purchases: 'more', i: 'more', items: 'more', edit: 'more', buy: 'more', reports: 'more', activity: 'more', setup: 'more' };
+var TAB_OF = { s: 'sales', a: 'home', l: 'home', lists: 'home', upload: 'home', move: 'home', bulk: 'more', help: 'more', people: 'more', team: 'more', p: 'more', purchases: 'more', i: 'more', items: 'more', edit: 'more', buy: 'more', reports: 'more', activity: 'more', setup: 'more' };
 
 /* R1 (website): each login type opens only its own screens. The master, and anyone using the tracker inside Claude
    (no login type), opens every screen. The database refuses the same things on its side (site/schema.sql). */
@@ -3523,7 +3655,6 @@ var App = {
   }
 };
 ACT.reconnect = function () { Store.reconnect(); };
-ACT['sign-out'] = function () { if (window.__site) window.__site.signOut(); };
 
 function lookup(text) {
   var t = String(text || '').trim();
@@ -3572,6 +3703,7 @@ var ICONS = {
   boxes: '<rect x="3.5" y="12" width="8" height="8" rx="1"/><rect x="12.5" y="12" width="8" height="8" rx="1"/><path d="M5.5 16h4M14.5 16h4"/><rect class="a" x="8" y="4" width="8" height="8" rx="1"/>',
   help: '<circle cx="12" cy="12" r="8.5"/><path class="a" d="M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.2 1-1.2 1.9"/><circle class="f a" cx="12" cy="16.6" r=".9"/>',
   shelf: '<path d="M4 3.5v17M20 3.5v17M4 20.5h16M4 9h16"/><rect x="6.5" y="4.5" width="3.5" height="4.5" rx=".6"/><rect x="12" y="15" width="5" height="5.5" rx=".6"/><path class="a" d="M4 14.5h16"/>',
+  timer: '<circle cx="12" cy="13.5" r="7.25"/><path d="M9.75 3h4.5M12 3v3.25M18.4 7.1l1.35-1.35"/><path class="a" d="M12 9.75v3.75l2.5 1.6"/>',
   dots: '<circle class="f" cx="5.5" cy="12" r="1.6"/><circle class="f" cx="12" cy="12" r="1.6"/><circle class="a f" cx="18.5" cy="12" r="1.6"/>'
 };
 var TAB_ICON = { home: 'scan', receive: 'box', labels: 'label', sales: 'tag', overview: 'grid', more: 'dots' };
@@ -3668,6 +3800,7 @@ VIEWS.more = {
         ${job('reports', 'Reports', 'Where the money went, month by month.', '', 'chart')}
         ${job('activity', 'History', 'Who changed what, newest first.', '', 'clock')}
         ${job('setup', 'Setup', 'Numbering, pick lists, loading purchases and your data.', '', 'sliders')}
+        ${window.__site && S.role === 'master' && !Work.state().missing ? job('team', 'Team progress', 'Who is on the clock, hours worked and how much each person did.', '', 'timer') : ''}
         ${window.__site && S.role === 'master' ? job('people', 'People and logins', 'Who can sign in, and what each person can open.', '', 'help') : ''}
       </section>`.s;
   },
@@ -4478,6 +4611,7 @@ async function saveNew(F, b) {
     history: hEntry('Purchase recorded: ' + plural(ids.length, 'item') + ', ' + money(C.receiptTotal(b.doc)) + (numberNow ? '. Numbered ' + numRange(res.nums) : '')),
     createdAt: now, createdBy: S.me || null, updatedAt: now });
   await Store.putPurchase(pid, doc);
+  Work.add('bought', 1);
   Buy.F = null;
   location.hash = 'p-' + pid;
   if (numberNow) setTimeout(function () { showNumbered(ids); }, 60);
@@ -4562,6 +4696,7 @@ async function saveLabels(list) {
     var pids = Object.keys(byP);
     for (var i = 0; i < pids.length; i++) await Store.patchPurchase(pids[i], { items: byP[pids[i]] });
   }
+  Work.add('labels', list.length);
   return true;
 }
 
@@ -4765,6 +4900,7 @@ ACT['rc-save'] = async function (btn) {
     var pids = Object.keys(byP);
     pids.forEach(function (pid) { byP[pid].history = arrivalLines(byP[pid].lines); delete byP[pid].lines; });
     for (var i = 0; i < pids.length; i++) await Store.patchPurchase(pids[i], byP[pids[i]]);
+    Work.add('arrived', picked.length);
     v.sel = {};
     toast(plural(picked.length, 'item') + ' marked as arrived. Their labels are ready to download.');
   } catch (e) { toast(Store.explain(e), { bad: true }); }
@@ -4830,6 +4966,7 @@ async function addLine(L, text) {
   var next = rows.reduce(function (m, r) { return Math.max(m, r.n); }, 0) + 1, patch = { rows: {}, updatedAt: nowIso() };
   patch.rows[C.uid('r')] = { n: next, iid: it.id, num: it.num, at: nowIso() };   // kept short: a list of 2,000 lines must stay one small record
   await Store.patchList(L.id, patch);
+  Work.add('list', 1);
   return { line: rows.length + 1, item: it };
 }
 ACT['list-line-remove'] = async function (el) {
@@ -5021,6 +5158,7 @@ async function addLot(Sa, text, auc) {
   var lid = C.uid('l'); patch.lots[lid] = { n: lot, iid: it.id, pid: it.pid, num: it.num, at: nowIso(), by: S.me || null };
   if (auc) patch.lots[lid].auc = String(auc);
   await Store.patchSale(Sa.id, patch);
+  Work.add('auction', 1);
   return { lot: lot, item: it, id: lid };
 }
 /* A6: a list of which card sold in which auction. Works out, before anything is saved, what each line would do:
@@ -5385,7 +5523,7 @@ VIEWS.s = {
       if (placed) { fail(pad7(it.num) + ' is already on auction ' + row.auc + ' in this stream.'); return; }
       var after = emptyAfter(Sa, auc), work;
       inp.disabled = true; self.cell = after || null;
-      if (row) { var patch = { lots: {}, updatedAt: nowIso() }; patch.lots[row.lot.id] = { auc: auc }; work = Store.patchSale(Sa.id, patch).then(function () { return { item: it, was: row.auc }; }); }
+      if (row) { var patch = { lots: {}, updatedAt: nowIso() }; patch.lots[row.lot.id] = { auc: auc }; work = Store.patchSale(Sa.id, patch).then(function () { Work.add('auction', 1); return { item: it, was: row.auc }; }); }
       else work = addLot(Sa, text, auc).then(function (r) { self.undo = { id: r.id }; return { item: r.item }; });
       work.then(function (r) {
         self.pend = null; self.lastAuc = null; self.same = false;
@@ -5677,13 +5815,14 @@ function streamDialog(Sa) {
       if (!tb.rows.length) throw userError('No auctions could be read from those columns.');
       if (tb.tooMany) throw userError('That file has ' + tb.rows.length.toLocaleString('en-US') + ' auctions. A stream can hold ' + C.MAX_STREAM.toLocaleString('en-US') + ' in the prototype.');
       var now = nowIso(), stream = { name: st.name.slice(0, 80), at: now, by: S.me || null, rows: tb.rows };
-      if (Sa) { await Store.setStream(Sa.id, stream, now); toast(plural(tb.rows.length, 'auction') + ' loaded from the stream file.'); return; }
+      if (Sa) { await Store.setStream(Sa.id, stream, now); Work.add('streams', 1); toast(plural(tb.rows.length, 'auction') + ' loaded from the stream file.'); return; }
       var d = saleDefaults(), id = C.uid('s'), no = S.slist.reduce(function (mx, x) { return Math.max(mx, x.doc.no || 0); }, 0) + 1;
       // the stream is named after its listing and dated the day it ran, where the file says; else after the file, today
       var grp = st.groups.filter(function (g) { return st.group ? g.key === st.group : st.groups.length === 1; })[0];
       var name = grp && grp.name ? grp.name.slice(0, 60) : st.name === 'Pasted rows' ? 'Stream ' + C.fmtDate(C.today()) : st.name.replace(/\.[A-Za-z0-9]{2,5}$/, '').slice(0, 60);
       await Store.putSale(id, { v: 1, no: no, name: name, date: tb.date || C.today(), where: d.where, feeBp: d.feeBp, feeFixedCents: d.feeFixedCents, done: false, lots: {}, createdAt: now, createdBy: S.me || null, updatedAt: now });
       await Store.setStream(id, stream, now);
+      Work.add('streams', 1);
       toast(plural(tb.rows.length, 'auction') + ' read. Stream ' + sno(no) + ' started.');
       location.hash = 's-' + id;
     } });
@@ -6630,6 +6769,253 @@ VIEWS.help = {
   update: function () {}
 };
 
+/* ------------------------------------------------- the time clock (website only; rules T1 to T6)
+   T1  Every login has a Clock in / Clock out button at the top. The database stamps both times, not the computer.
+   T2  The page counts work as it is done and reports it every few seconds: items marked arrived, stickers saved,
+       cards scanned to a list, cards scanned to an auction, purchases recorded, stream files loaded. The counts go
+       to the person's open shift, or to that day's "not clocked in" record. A scan taken back is not subtracted.
+   T3  Signing out clocks the person out.
+   T4  A shift still open after 16 hours was forgotten: it counts up to the person's last counted work.
+       A work day runs 5 am to 5 am Eastern, and a shift belongs to the work day it began on.
+   T5  Cards handled = received + list scans + auction scans (a sticker is the same card again). Cards an hour
+       uses only work done on the clock.
+   T6  Only a master opens Team progress or reads another person's shifts. A master can set when a shift ended. */
+function clockTime(iso) { var d = new Date(iso); if (isNaN(d)) return ''; var h = d.getHours(); return ((h % 12) || 12) + ':' + String(d.getMinutes()).padStart(2, '0') + (h < 12 ? ' am' : ' pm'); }
+// "Mon, Dec 14, 8:49 pm", in this computer's own time
+function dayTime(iso) { var d = new Date(iso); if (isNaN(d)) return ''; return C.dayLabel(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')) + ', ' + clockTime(iso); }
+function agoText(iso, nowMs) {
+  var m = Math.round((nowMs - Date.parse(iso)) / 60000);
+  if (isNaN(m)) return '';
+  return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? C.fmtDur(m) + ' ago' : dayTime(iso);
+}
+var workWords = C.workWords;
+var Work = (function () {
+  // missing: this database has no time clock yet (the change that adds it has not been applied). Then there is no
+  // button, nothing is counted, and Team progress says so. It all appears by itself once the database has it.
+  var st = { ready: false, missing: false, open: null, stale: false, skew: 0, today: '', cards: 0, busy: false };
+  var buf = {}, timer = 0, sending = null, started = false;
+  function site() { var s = window.__site; return s && s.clockIn && S.role ? s : null; }
+  function myId() { var m = site() && site().me(); return m ? m.id : ''; }
+  function keep() { try { var k = 'tracker.work.' + myId(); if (Object.keys(buf).length) localStorage.setItem(k, JSON.stringify(buf)); else localStorage.removeItem(k); } catch (e) { /* no storage here: the counts wait in memory */ } }
+  function now() { return Date.now() + st.skew; }
+  function take(r) {
+    st.skew = Date.parse(r.now) - Date.now(); st.today = r.today || st.today;
+    var me = myId(), own = (r.rows || []).filter(function (d) { return d.uid === me; });
+    st.open = own.filter(function (d) { return d.kind === 'shift' && !d.out; }).pop() || null;
+    st.stale = !!st.open && now() - Date.parse(st.open.in) > C.STALE_MIN * 60000;
+    st.cards = st.open ? C.workCards(st.open.n) : 0;
+    st.ready = true;
+  }
+  function refresh() {
+    var s = site(); if (!s) return Promise.resolve();
+    return s.clock().then(function (r) { st.missing = false; take(r); }, function (e) {
+      if (e && e.code === 'missing') { st.missing = true; buf = {}; keep(); clearTimeout(timer); timer = 0; }      // otherwise the button stays as it was
+    }).then(draw);
+  }
+  // T2: called where the work happens. Nothing is sent per scan; the counts go up together every few seconds.
+  function add(kind, n) {
+    n = Math.floor(n || 0);
+    if (!site() || st.missing || n < 1) return;
+    buf[kind] = (buf[kind] || 0) + n; keep();
+    if (!timer) timer = setTimeout(flush, 15000);
+    draw();
+  }
+  function flush() {
+    clearTimeout(timer); timer = 0;
+    var s = site();
+    if (sending) return sending.then(flush);
+    if (!s || !Object.keys(buf).length) return Promise.resolve();
+    var send = buf; buf = {};
+    Object.keys(send).forEach(function (k) { if (send[k] > 20000) { buf[k] = send[k] - 20000; send[k] = 20000; } });
+    keep();                                                   // taken off the shelf before sending: a count is never reported twice
+    sending = s.workAdd(send).then(function () {
+      sending = null;
+      if (st.open) st.cards += C.workCards(send);
+      if (Object.keys(buf).length && !timer) timer = setTimeout(flush, 15000);
+      draw();
+    }, function (e) {
+      sending = null;
+      var code = e && e.code;
+      if (code === 'missing') { st.missing = true; return; }
+      if (code === 'forbidden' || code === 'bad_value' || code === 'revoked') return;      // refused, not lost on the way: asking again would not help
+      Object.keys(send).forEach(function (k) { buf[k] = (buf[k] || 0) + send[k]; }); keep();
+      if (!timer) timer = setTimeout(flush, 30000);
+    });
+    return sending;
+  }
+  function punch(inward) {
+    var s = site(); if (!s || st.busy) return;
+    st.busy = true; draw();
+    flush().then(function () { return inward ? s.clockIn() : s.clockOut(); }).then(function (d) {
+      if (inward) { st.open = d; st.stale = false; st.cards = C.workCards(d.n); st.ready = true; toast('Clocked in at ' + clockTime(d.in) + '.'); return; }
+      st.open = null; st.stale = false; st.cards = 0;
+      if (!d) toast('You were not clocked in.');
+      else if (d.late) toast('That shift was left open for more than 16 hours, so it ends at your last counted work: ' + dayTime(d.out) + '. Clock in to start a new shift.');
+      else { var r = C.workRow(d, Date.parse(d.out)); toast('Clocked out. ' + C.fmtDur(r.mins) + ' on the clock' + (r.cards ? ', ' + plural(r.cards, 'card') : '') + '.'); }
+    }, function (e) { toast(e && e.code === 'forbidden' ? Store.explain(e) : 'The time clock could not be reached. Check your connection and try again.', { bad: true }); })
+      .then(function () { st.busy = false; draw(); });
+  }
+  // T3: before signing out
+  function leave() { var s = site(); if (!s) return Promise.resolve(); return flush().then(function () { return st.open ? s.clockOut() : null; }).then(function () {}, function () {}); }
+  function draw() {
+    var s = site(), who = $('#who');
+    if (!s || !who || !st.ready) return;
+    var box = $('#clock-box'), h;
+    if (!box) { box = document.createElement('span'); box.id = 'clock-box'; box.className = 'clock-box'; who.insertBefore(box, $('#who-out')); }
+    if (st.open) {
+      var cards = st.cards + C.workCards(buf);
+      h = st.stale ? html`<span class="clock-on warn" id="clock-on" title="This shift was left open. Clock out to close it, then clock in again.">Clocked in since ${dayTime(st.open.in)}</span>`
+        : html`<span class="clock-on" id="clock-on" title="Clocked in at ${clockTime(st.open.in)}"><b>On the clock</b> ${C.fmtDur((now() - Date.parse(st.open.in)) / 60000)}${cards ? ' · ' + plural(cards, 'card') : ''}</span>`;
+      h = html`${h}<button type="button" class="btn sm" id="clock-btn" data-act="clock-out" ${raw(st.busy ? 'disabled' : '')}>Clock out</button>`;
+    } else h = html`<button type="button" class="btn sm pri" id="clock-btn" data-act="clock-in" ${raw(st.busy ? 'disabled' : '')}>Clock in</button>`;
+    if (box.getAttribute('data-sig') !== h.s) { box.setAttribute('data-sig', h.s); box.innerHTML = h.s; }
+    // a login that is here to work is reminded; a master is not
+    var old = $('#clock-note'), want = !!(S.role && ROLE_VIEWS[S.role]) && !st.open;
+    if (want && !old) $('#notes').insertAdjacentHTML('afterbegin', html`<div class="note go" id="clock-note"><span><b>You are not clocked in.</b> Clock in so the work you do counts on your shift.</span><button class="btn sm pri" type="button" data-act="clock-in">Clock in</button></div>`.s);
+    else if (!want && old) old.remove();
+  }
+  function start() {
+    if (started || !site()) return;
+    started = true;
+    try {
+      var saved = JSON.parse(localStorage.getItem('tracker.work.' + myId()) || 'null');      // counts a closed tab did not get to send
+      if (saved && typeof saved === 'object') Object.keys(saved).forEach(function (k) { var v = Math.floor(Number(saved[k])); if (v > 0 && /^[a-z]{2,12}$/.test(k)) buf[k] = (buf[k] || 0) + v; });
+    } catch (e) { /* nothing kept */ }
+    if (Object.keys(buf).length) timer = setTimeout(flush, 3000);
+    refresh();
+    setInterval(function () { if (document.hidden) return; if (Date.now() - last > 5 * 60000) { last = Date.now(); refresh(); } else draw(); }, 30000);
+    // Nothing is sent as the page goes away: a request cut off half way would lose the counts it carried. They are
+    // already kept on this computer (see keep) and go out the next time the page opens.
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { last = Date.now(); refresh(); } });
+  }
+  var last = Date.now();
+  return { start: start, add: add, flush: flush, punch: punch, leave: leave, draw: draw, refresh: refresh, now: now, state: function () { return st; } };
+})();
+ACT['clock-in'] = function () { Work.punch(true); };
+ACT['clock-out'] = function () { Work.punch(false); };
+ACT['sign-out'] = function (btn) { if (!window.__site) return; if (btn) btn.disabled = true; Work.leave().then(function () { window.__site.signOut(); }); };
+
+/* T6 (website): what a master sees. The numbers come from the database each time; nothing here is kept in the page. */
+VIEWS.team = {
+  range: 'today', today: '', res: null, got: null, sum: null, people: null, err: false, off: null, timer: 0, wait: 0, last: 0, seq: 0, skew: 0,
+  mount: function (el) {
+    var self = this, site = window.__site;
+    var seg = function (v, label) { return html`<button type="button" data-act="tm-range" data-v="${v}" aria-pressed="${tf(self.range === v)}">${label}</button>`; };
+    el.innerHTML = html`<div class="vh"><div><h1>Team progress</h1><p class="sub">Who is on the clock, how long each person worked and how much they got done. The site counts the work by itself while people use it.</p></div>
+      <div class="row"><div class="seg" role="group" aria-label="Days to show">${seg('today', 'Today')}${seg('yesterday', 'Yesterday')}${seg('week', 'This week')}${seg('lastweek', 'Last week')}${seg('days30', '30 days')}</div>
+      ${Store.canSave() ? html`<button class="btn sm" type="button" data-act="tm-csv">Download CSV</button>` : ''}</div></div>
+      <div id="tm-body"><div class="loading">Reading the time clock...</div></div>`.s;
+    if (!site || !site.clock) { $('#tm-body').innerHTML = html`<div class="panel"><div class="empty"><b>The time clock is part of the website</b><span>Inside Claude there are no logins, so there is nobody to clock in.</span></div></div>`.s; return; }
+    if (Work.state().missing) { $('#tm-body').innerHTML = html`<div class="panel"><div class="empty"><b>The time clock is not switched on yet</b><span>It needs one change to the database, which is waiting for the owner's approval. Once that is in, reload this page.</span></div></div>`.s; return; }
+    this.res = null; this.err = false;
+    if (this.off) this.off();
+    this.off = site.onWork(function () { self.ping(); });
+    clearInterval(this.timer);
+    this.timer = setInterval(function () {
+      if (App.view !== self) { clearInterval(self.timer); if (self.off) { self.off(); self.off = null; } return; }
+      if (document.hidden) return;
+      if (Date.now() - self.last > 5 * 60000) self.load(); else self.draw();
+    }, 30000);
+    site.people().then(function (list) { self.people = list; self.draw(); }, function () { /* the names on the records are used */ });
+    this.load();
+  },
+  // a teammate's work arrived: look again, but not more often than the span deserves
+  ping: function () {
+    var self = this, gap = this.range === 'today' ? 15000 : this.range === 'week' ? 60000 : 0;
+    if (App.view !== this || !gap || this.wait) return;
+    this.wait = setTimeout(function () { self.wait = 0; if (App.view === self && !document.hidden) self.load(); }, Math.max(1500, gap - (Date.now() - this.last)));
+  },
+  span: function () { return C.workRange(this.range, this.today || Work.state().today || C.today()); },
+  load: function () {
+    var self = this, sp = this.span(), seq = ++this.seq;
+    this.last = Date.now();
+    return window.__site.clock(sp.from, sp.to).then(function (r) {
+      if (seq !== self.seq || App.view !== self) return;
+      self.res = r; self.got = sp; self.today = r.today || self.today; self.skew = Date.parse(r.now) - Date.now(); self.err = false;
+      var again = self.span();
+      if (again.from !== sp.from || again.to !== sp.to) return self.load();      // the business's "today" is not this computer's
+      self.draw();
+    }, function () { if (seq !== self.seq || App.view !== self) return; self.err = true; self.draw(); });
+  },
+  draw: function () {
+    var b = $('#tm-body'), self = this;
+    if (!b || App.view !== this) return;
+    if (!this.res) { if (this.err) b.innerHTML = html`<div class="panel"><div class="empty"><b>The time clock could not be read</b><span>Check your connection, then open this screen again.</span></div></div>`.s; return; }
+    var sp = this.got, nowMs = Date.now() + this.skew, roles = window.__site.roles;
+    var people = (this.people || []).map(function (p) { return { id: p.id, name: p.name || String(p.email || '').split('@')[0], role: p.role, active: p.active }; });
+    var R = this.sum = C.workSummary(this.res.rows, new Date(nowMs).toISOString(), sp.from, sp.to, people, this.res.today), T = R.total;
+    var num = function (v) { return v ? v.toLocaleString('en-US') : html`<span class="muted">0</span>`; };
+    var dur = function (m) { return m >= 0.5 ? C.fmtDur(m) : html`<span class="muted">0m</span>`; };
+    var role = function (r) { return roles[r] || r || ''; };
+    var kinds = C.WORK_KINDS.filter(function (K) { return K.card || K.k === 'labels' || T.n[K.k]; });
+    var names = R.onNow.map(function (r) { return r.name; }), cardN = {};
+    C.WORK_KINDS.forEach(function (K) { if (K.card && T.n[K.k]) cardN[K.k] = T.n[K.k]; });
+    var tiles = html`<div class="tiles" id="tm-tiles">
+      <div class="tile"><span class="k">On the clock now</span><span class="v">${R.onNow.length}</span><span class="s">${names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '') : 'Nobody right now'}</span></div>
+      <div class="tile"><span class="k">Hours on the clock</span><span class="v">${C.fmtDur(T.mins)}</span><span class="s">${sp.label}, ${plural(T.shifts, 'shift')}</span></div>
+      <div class="tile"><span class="k">Cards handled</span><span class="v">${T.cards.toLocaleString('en-US')}</span><span class="s">${workWords(cardN) || 'Nothing counted yet'}</span></div>
+      <div class="tile"><span class="k">Cards an hour</span><span class="v">${T.perHour == null ? html`<span class="muted">n/a</span>` : T.perHour.toLocaleString('en-US')}</span><span class="s">Work done on the clock only</span></div></div>`;
+    var forgot = R.forgot.map(function (r) {
+      return html`<div class="note bad tm-forgot"><span><b>${r.name || 'Someone'} did not clock out.</b> Clocked in ${dayTime(r.in)}${r.last ? ', last counted work ' + dayTime(r.last) : ', and no work was counted'}. The shift counts ${r.last ? 'up to then' : 'as no time'} until you set its end.</span><button class="btn sm" type="button" data-act="tm-end" data-id="${r.id}">Set the end</button></div>`;
+    });
+    var onNow = R.onNow.length ? html`<div class="panel"><div class="ph"><h2>On the clock now</h2></div><div class="pb flush scroll-x"><table class="tbl" id="tm-now"><thead><tr><th>Person</th><th>Since</th><th class="num">So far</th><th class="num">Cards</th><th>Last counted work</th></tr></thead><tbody>${R.onNow.map(function (r) {
+      return html`<tr><td><b>${r.name}</b><span class="t2">${role(r.role)}</span></td><td class="nowrap">${r.day === self.res.today ? clockTime(r.in) : dayTime(r.in)}</td><td class="num nowrap">${C.fmtDur(r.mins)}</td><td class="num">${num(r.cards)}</td><td>${r.last ? agoText(r.last, nowMs) : html`<span class="muted">Nothing counted yet</span>`}</td></tr>`; })}</tbody></table></div></div>` : '';
+    var byPerson = html`<div class="panel"><div class="ph"><h2>By person</h2><span class="muted small">${sp.label}${sp.from === sp.to ? ', ' + C.dayLabel(sp.from) : ', ' + C.dayLabel(sp.from) + ' to ' + C.dayLabel(sp.to)}</span></div><div class="pb flush scroll-x">${R.people.length ? html`<table class="tbl" id="tm-people"><thead><tr><th>Person</th><th class="num">Shifts</th><th class="num">Hours</th>${kinds.map(function (K) { return html`<th class="num">${K.label}</th>`; })}<th class="num">Cards</th><th class="num">Cards / hour</th></tr></thead><tbody>${R.people.map(function (P) {
+        return html`<tr><td><b>${P.name || 'No name given'}</b>${P.open ? html` <span class="chip stock">On the clock</span>` : ''}<span class="t2">${role(P.role)}${P.free ? ' · ' + plural(P.free, 'card') + ' while not clocked in' : ''}${P.stale ? ' · did not clock out' : ''}</span></td>
+          <td class="num">${num(P.shifts)}</td><td class="num nowrap">${dur(P.mins)}</td>${kinds.map(function (K) { return html`<td class="num">${num(P.n[K.k] || 0)}</td>`; })}<td class="num"><b>${num(P.cards)}</b></td><td class="num">${P.perHour == null ? html`<span class="muted">n/a</span>` : P.perHour.toLocaleString('en-US')}</td></tr>`; })}</tbody>
+        ${R.people.length > 1 ? html`<tfoot><tr><td>Everyone</td><td class="num">${num(T.shifts)}</td><td class="num nowrap">${dur(T.mins)}</td>${kinds.map(function (K) { return html`<td class="num">${num(T.n[K.k] || 0)}</td>`; })}<td class="num">${num(T.cards)}</td><td class="num">${T.perHour == null ? html`<span class="muted">n/a</span>` : T.perHour.toLocaleString('en-US')}</td></tr></tfoot>` : ''}</table>`
+      : html`<div class="empty"><b>Nobody to show yet</b><span>Give a person a login type under People and logins. Their work shows up here once they clock in.</span><a class="btn" href="#people">People and logins</a></div>`}</div></div>`;
+    var shown = R.rows.slice(0, 200);
+    var shifts = R.rows.length ? html`<div class="panel"><div class="ph"><h2>Shifts</h2><span class="muted small">Newest first</span></div><div class="pb flush scroll-x"><table class="tbl" id="tm-shifts"><thead><tr><th>Day</th><th>Person</th><th>Clocked in</th><th>Clocked out</th><th class="num">Time</th><th>Work counted</th><th></th></tr></thead><tbody>${shown.map(function (r) {
+        var out = !r.shift ? '' : r.open ? html`<span class="chip stock">On the clock</span>` : r.stale ? html`<span class="chip lost">Did not clock out</span>` : html`${clockTime(r.out)}${r.late ? html`<span class="t2">Clocked out late: ended at the last work</span>` : r.fixed ? html`<span class="t2">End set by a master</span>` : ''}`;
+        return html`<tr><td class="nowrap">${C.dayLabel(r.day)}</td><td><b>${r.name}</b><span class="t2">${role(r.role)}</span></td>
+          ${r.shift ? html`<td class="nowrap">${clockTime(r.in)}</td><td>${out}</td><td class="num nowrap">${dur(r.mins)}</td>` : html`<td colspan="2"><span class="muted">Not clocked in</span></td><td class="num"><span class="muted">n/a</span></td>`}
+          <td>${workWords(r.n) || html`<span class="muted">Nothing counted</span>`}</td><td class="num">${r.shift ? html`<button class="btn sm quiet" type="button" data-act="tm-end" data-id="${r.id}">${r.out ? 'Change the end' : 'Set the end'}</button>` : ''}</td></tr>`; })}</tbody></table>
+        ${R.rows.length > shown.length ? html`<div class="empty">Showing the newest ${shown.length} of ${R.rows.length.toLocaleString('en-US')}. Download the CSV for all of them.</div>` : ''}</div></div>` : '';
+    b.innerHTML = html`${tiles}${forgot}${onNow}${byPerson}${shifts}
+      <p class="small muted" style="margin:14px 2px 0">Cards handled = items received + cards scanned to a list + cards scanned to an auction. A scan that is taken back is not subtracted. A work day runs from 5 am to 5 am, Eastern time, so a late night counts with the day it started. Clock times are shown in this computer's own time.${this.err ? ' The last refresh did not get through; these numbers may be a little old.' : ''}</p>`.s;
+  },
+  update: function () {}
+};
+ACT['tm-range'] = function (el) {
+  var v = VIEWS.team; v.range = el.getAttribute('data-v');
+  $$('[data-act="tm-range"]').forEach(function (b) { b.setAttribute('aria-pressed', tf(b.getAttribute('data-v') === v.range)); });
+  $('#tm-body').innerHTML = '<div class="loading">Reading the time clock...</div>';
+  v.res = null; v.err = false;
+  v.load();
+};
+ACT['tm-end'] = function (el) {
+  var v = VIEWS.team, id = el.getAttribute('data-id'), nowMs = Date.now() + v.skew;
+  var d = ((v.res && v.res.rows) || []).filter(function (x) { return x.id === id; })[0]; if (!d) return;
+  var r = C.workRow(d, nowMs), guess = new Date(r.out ? Date.parse(r.out) : r.last ? Date.parse(r.last) : Math.min(nowMs, Date.parse(r.in) + 8 * 3600000));
+  var p2 = function (n) { return String(n).padStart(2, '0'); };
+  var local = guess.getFullYear() + '-' + p2(guess.getMonth() + 1) + '-' + p2(guess.getDate()) + 'T' + p2(guess.getHours()) + ':' + p2(guess.getMinutes());
+  Modal.open({ title: 'When did this shift end?', ok: 'Save the end time',
+    body: html`<p>${r.name || 'This person'} clocked in ${dayTime(r.in)}.${r.last ? ' Their last counted work was ' + dayTime(r.last) + '.' : ' No work was counted on this shift.'}</p>
+      <div class="field"><label for="tm-end-at">Shift ended at</label><input id="tm-end-at" type="datetime-local" value="${local}" required></div>
+      <p class="small muted">A time before the clock-in is saved as the clock-in. A time in the future is saved as now.</p>`,
+    submit: async function (m) {
+      var t = new Date($('#tm-end-at', m).value);
+      if (isNaN(t)) throw userError('Pick a day and a time.');
+      await window.__site.closeShift(id, t.toISOString());
+      toast('End time saved.');
+      v.load();
+    } });
+};
+ACT['tm-csv'] = async function (btn) {
+  var v = VIEWS.team, R = v.sum, sp = v.got; if (!R || !sp || btn.disabled) return;
+  var K = C.WORK_KINDS, roles = window.__site.roles;
+  var head = ['Day', 'Person', 'Login type', 'Clocked in', 'Clocked out', 'Hours'].concat(K.map(function (x) { return x.label; })).concat(['Cards handled', 'Note']);
+  var rows = R.rows.slice().reverse().map(function (r) {
+    var note = !r.shift ? 'Not clocked in' : r.open ? 'Still on the clock' : r.stale ? 'Did not clock out; counted to the last work' : r.late ? 'Clocked out late; ended at the last work' : r.fixed ? 'End set by a master' : '';
+    return [r.day, r.name, roles[r.role] || r.role, r.shift ? stamp(r.in) : '', r.shift && r.out ? stamp(r.out) : '', r.shift ? (r.mins / 60).toFixed(2) : ''].concat(K.map(function (x) { return r.n[x.k] || 0; })).concat([r.cards, note]);
+  });
+  btn.disabled = true;
+  try { if (await Store.saveFile('team-progress-' + sp.from + (sp.to !== sp.from ? '-to-' + sp.to : '') + '.csv', C.toCsv(head, rows))) toast('Saved: ' + plural(rows.length, 'line') + '.'); }
+  catch (e) { toast(Store.explain(e), { bad: true }); }
+  finally { btn.disabled = false; }
+};
+
 /* --------------------------------------------------------------- history */
 /* R2 (website): the master gives each person their login type, and switches a login on or off. People make their own
    login on the sign-in page and wait here as "No access yet". The database refuses these changes from anyone else. */
@@ -6637,21 +7023,47 @@ VIEWS.people = {
   list: null,
   mount: function (el) {
     var self = this;
+    var site = window.__site, can = !!(site && site.addPerson);
     el.innerHTML = html`<div class="vh"><div><h1>People and logins</h1><p class="sub">Who can sign in, and what each person can open.</p></div></div>
-      <div class="panel"><div class="pb flush scroll-x" id="pp-body"><div class="loading">Reading the list of people...</div></div></div>
+      ${can ? html`<div class="panel" id="pp-add-panel"><div class="ph"><h2>Add a person</h2><span class="muted small">You make the login. No email is sent.</span></div><div class="pb">
+        <form id="pp-add" class="pp-add" autocomplete="off">
+          <div class="field"><label for="pp-name">Name</label><input id="pp-name" type="text" maxlength="80" required autocomplete="off"></div>
+          <div class="field"><label for="pp-email">Email</label><input id="pp-email" type="text" inputmode="email" maxlength="254" required autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+          <div class="field"><label for="pp-pw">Starting password</label><input id="pp-pw" type="text" minlength="8" maxlength="72" required autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+          <div class="field"><label for="pp-role">Login type</label><select id="pp-role">${['intake', 'curator', 'shipper', 'master'].map(function (r) { return html`<option value="${r}">${site.roles[r]}</option>`; })}</select></div>
+          <button class="btn pri" type="submit" id="pp-add-go">Create login</button>
+        </form>
+        <p class="small muted" style="margin:10px 0 0">The password needs 8 characters or more. Tell the person their email and starting password: they sign in on this website with those, and it works right away.</p></div></div>` : ''}
+      <div class="panel" ${raw(can ? 'style="margin-top:14px"' : '')}><div class="pb flush scroll-x" id="pp-body"><div class="loading">Reading the list of people...</div></div></div>
       <div class="panel" style="margin-top:14px"><div class="ph"><h2>What each login opens</h2></div><div class="pb"><table class="tbl"><tbody>
         <tr><td><b>Master</b></td><td>Everything, including this screen.</td></tr>
         <tr><td><b>Intake</b></td><td>A package arrived, and Print/reprint stickers.</td></tr>
         <tr><td><b>Curator</b></td><td>Scan to CSV: pick cards, scan them into a list, download the list.</td></tr>
         <tr><td><b>Shipper</b></td><td>Sales and its streams: load the stream file, scan each sold card onto its auction, download the stream.</td></tr>
         <tr><td><b>No access yet</b></td><td>Can sign in but sees only a waiting page.</td></tr></tbody></table>
-        <p class="small muted" style="margin:12px 0 0">A new person opens this website, presses Create my login, and then shows up in the list above as No access yet.</p></div></div>`.s;
+        <p class="small muted" style="margin:12px 0 0">A person can also make their own login: they open this website and press Create my login. They then show up in the list as No access yet, until you pick what they can open.</p>
+        ${Work.state().missing ? '' : html`<p class="small muted" style="margin:8px 0 0">Every login has a Clock in button at the top of the page. Who is on the clock and what each person did is under <a href="#team">Team progress</a>.</p>`}</div></div>`.s;
     el.onchange = function (e) {
       var t = e.target, id = t.getAttribute && t.getAttribute('data-person'); if (!id || !self.list) return;
       var row = self.list.filter(function (p) { return p.id === id; })[0]; if (!row) return;
       var role = t.tagName === 'SELECT' ? t.value : row.role, active = t.type === 'checkbox' ? t.checked : row.active;
       t.disabled = true;
       window.__site.setPerson(id, role, active).then(function () { toast((row.name || row.email) + ': saved.'); }, function (err) { toast(Store.explain(err), { bad: true }); }).then(function () { self.load(); });
+    };
+    // R3: the master makes the login
+    el.onsubmit = function (e) {
+      if (!e.target || e.target.id !== 'pp-add') return;
+      e.preventDefault();
+      var go = $('#pp-add-go'); if (go.disabled) return;
+      var p = { name: $('#pp-name').value.trim(), email: $('#pp-email').value.trim(), password: $('#pp-pw').value, role: $('#pp-role').value };
+      if (!p.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) { toast('Type the person\'s name and their full email address.', { bad: true }); return; }
+      if (p.password.length < 8) { toast('The starting password needs 8 characters or more.', { bad: true }); $('#pp-pw').focus(); return; }
+      go.disabled = true;
+      site.addPerson(p).then(function () {
+        toast('Login made for ' + p.name + '. They can sign in now.');
+        $('#pp-name').value = ''; $('#pp-email').value = ''; $('#pp-pw').value = '';
+        $('#pp-name').focus();
+      }, function (err) { toast(peopleError(err), { bad: true }); }).then(function () { go.disabled = false; self.load(); });
     };
     this.load();
   },
@@ -6664,14 +7076,39 @@ VIEWS.people = {
     var b = $('#pp-body'); if (!b || !this.list) return;
     var site = window.__site, mine = (site.me() || {}).id, wait = this.list.filter(function (p) { return p.active && p.role === 'none'; }).length;
     b.innerHTML = html`${wait ? html`<div class="note" style="margin:12px 16px 0"><span><b>${wait === 1 ? '1 person is' : wait + ' people are'} waiting for access.</b> Pick what each one can open.</span></div>` : ''}
-      <table class="tbl" id="pp-table"><thead><tr><th>Name</th><th>Email</th><th style="width:190px">Can open</th><th>Switched on</th><th class="hide-sm">Since</th></tr></thead><tbody>${this.list.map(function (p) {
+      <table class="tbl" id="pp-table"><thead><tr><th>Name</th><th>Email</th><th style="width:190px">Can open</th><th>Switched on</th>${site.setPassword ? html`<th>Password</th>` : ''}<th class="hide-sm">Since</th></tr></thead><tbody>${this.list.map(function (p) {
         var label = p.name || p.email;
         return html`<tr class="${p.active ? '' : 'gone'}"><td><b>${p.name || 'No name given'}</b>${p.id === mine ? html`<span class="t2">This is you</span>` : ''}</td><td>${p.email}</td>
           <td><select data-person="${p.id}" aria-label="What ${label} can open">${Object.keys(site.roles).map(function (r) { return html`<option value="${r}" ${raw(r === p.role ? 'selected' : '')}>${site.roles[r]}</option>`; })}</select></td>
           <td><label class="check"><input type="checkbox" data-person="${p.id}" ${raw(p.active ? 'checked' : '')} aria-label="${label} can sign in"> ${p.active ? 'On' : 'Off'}</label></td>
+          ${site.setPassword ? html`<td><button class="btn sm quiet" type="button" data-act="pp-pw" data-id="${p.id}">New password</button></td>` : ''}
           <td class="hide-sm small" style="white-space:nowrap">${C.fmtDate(String(p.created_at || '').slice(0, 10))}</td></tr>`; })}</tbody></table>`.s;
   },
   update: function () {}
+};
+function peopleError(e) {
+  var c = e && e.code;
+  return c === 'exists' ? 'That email already has a login. Find it in the list below.'
+    : c === 'weak_password' ? 'That password was not accepted. Use 8 characters or more, and nothing too easy to guess.'
+    : c === 'bad_value' ? 'Check the name, the email and the login type, then try again.'
+    : c === 'role_not_set' ? 'The login was made, but its login type did not save. Pick it in the list below.'
+    : c === 'not_found' ? 'That login no longer exists.'
+    : c === 'forbidden' || c === 'revoked' ? Store.explain(e)
+    : 'That did not go through. Check your connection and try again.';
+}
+ACT['pp-pw'] = function (el) {
+  var v = VIEWS.people, id = el.getAttribute('data-id'), p = (v.list || []).filter(function (x) { return x.id === id; })[0]; if (!p) return;
+  var who = p.name || p.email;
+  Modal.open({ title: 'New password for ' + who, ok: 'Save the password',
+    body: html`<p>Their old password stops working as soon as you save. Tell ${who} the new one.</p>
+      <div class="field"><label for="pp-newpw">New password</label><input id="pp-newpw" type="text" minlength="8" maxlength="72" required autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <p class="small muted">8 characters or more.</p>`,
+    submit: async function (m) {
+      var pw = $('#pp-newpw', m).value;
+      if (pw.length < 8) throw userError('The password needs 8 characters or more.');
+      try { await window.__site.setPassword(id, pw); } catch (e) { throw userError(peopleError(e)); }
+      toast('New password saved for ' + who + '.');
+    } });
 };
 VIEWS.activity = {
   mount: function (el) {
@@ -6699,7 +7136,7 @@ function renderLists() {
   fill('dl-buyers', buyers); fill('dl-src-online', c.srcOnline); fill('dl-src-person', c.srcPerson); fill('dl-pay', c.pay); fill('dl-locs', c.locs); fill('dl-formats', FORMATS);
 }
 var shellBase = App.shell;
-App.shell = function () { shellBase(); renderLists(); };
+App.shell = function () { shellBase(); renderLists(); Work.draw(); };
 
 var resizeTimer = 0;
 window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { if (App.route.name === 'reports' && App.view && S.ready) App.view.update(); }, 160); });
@@ -6707,12 +7144,12 @@ window.addEventListener('resize', function () { clearTimeout(resizeTimer); resiz
 function boot(data) {
   if (data && data.draft && !data.draft.pid && Array.isArray(data.draft.lines)) Buy.restore = data.draft;
   App.start();
-  Store.init();
+  Store.init().then(function () { Work.start(); }, function () {});
 }
 var hot = window.claude && window.claude.hot;
 try { if (hot && typeof hot.snapshot === 'function') hot.snapshot(function () { return { draft: Buy.F && !Buy.F.pid ? Buy.F : null }; }); } catch (e) { /* no viewer to keep a draft for */ }
 if (hot && typeof hot.ready === 'function') hot.ready(boot); else boot((hot && hot.data) || {});
-window.__tracker = { S: S, Store: Store, App: App, Examples: Examples, C: C };   // for the developer's console
+window.__tracker = { S: S, Store: Store, App: App, Examples: Examples, C: C, Work: Work };   // for the developer's console
 
 })();
 </script>
