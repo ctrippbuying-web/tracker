@@ -1682,15 +1682,124 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   function pdfText(s) { return '(' + s.replace(/[\\()]/g, '\\$&') + ')'; }
   function f2(x) { return (Math.round(x * 100) / 100).toString(); }
 
+  /* ---- Data Matrix (ECC 200): a small square code, for stickers too small to hold bars (rule B13) ----
+     A 7 digit number is four codewords and fits the 12 x 12 size. A scanner must be a 2D one to read it; it then
+     types the same digits a striped barcode would. Written from ISO/IEC 16022: ASCII encodation with digit pairs,
+     Reed-Solomon over GF(256) with polynomial 301, and the standard's own placement of the bits. */
+  var DM_SIZES = [{ n: 10, data: 3, ecc: 5 }, { n: 12, data: 5, ecc: 7 }, { n: 14, data: 8, ecc: 10 }, { n: 16, data: 12, ecc: 12 }];
+  var DM_LOG = [], DM_ALOG = [];
+  (function () { var v = 1; for (var i = 0; i < 255; i++) { DM_ALOG[i] = v; DM_LOG[v] = i; v <<= 1; if (v & 256) v ^= 301; } })();
+  function dmMul(a, b) { return a && b ? DM_ALOG[(DM_LOG[a] + DM_LOG[b]) % 255] : 0; }
+  function dmCodewords(text) {
+    var out = [], i = 0;
+    text = String(text);
+    while (i < text.length) {
+      var a = text.charCodeAt(i), b = text.charCodeAt(i + 1);
+      if (a > 127) throw new Error('Data Matrix: plain characters only');
+      if (a >= 48 && a <= 57 && b >= 48 && b <= 57) { out.push(130 + (a - 48) * 10 + (b - 48)); i += 2; }      // two digits in one codeword
+      else { out.push(a + 1); i++; }
+    }
+    return out;
+  }
+  function dmEcc(data, n) {
+    var c = [1], i, j;
+    for (i = 1; i <= n; i++) {                       // the generator: (x + a^1)(x + a^2)...(x + a^n)
+      c[i] = 1;
+      for (j = i - 1; j >= 1; j--) c[j] = c[j - 1] ^ dmMul(c[j], DM_ALOG[i]);
+      c[0] = dmMul(c[0], DM_ALOG[i]);
+    }
+    var e = []; for (i = 0; i < n; i++) e.push(0);
+    data.forEach(function (d) {
+      var k = e[n - 1] ^ d;
+      for (j = n - 1; j >= 1; j--) e[j] = e[j - 1] ^ dmMul(k, c[j]);
+      e[0] = dmMul(k, c[0]);
+    });
+    return e.reverse();
+  }
+  // which bit of which codeword sits in each square of the inner grid: 10 x codeword + bit, 1 for a fixed dark square
+  function dmPlace(nrow, ncol) {
+    var a = [], i, chr = 1, row = 4, col = 0;
+    for (i = 0; i < nrow * ncol; i++) a.push(0);
+    function mod(r, c, ch, bit) {
+      if (r < 0) { r += nrow; c += 4 - ((nrow + 4) % 8); }
+      if (c < 0) { c += ncol; r += 4 - ((ncol + 4) % 8); }
+      a[r * ncol + c] = 10 * ch + bit;
+    }
+    function utah(r, c, ch) { mod(r - 2, c - 2, ch, 1); mod(r - 2, c - 1, ch, 2); mod(r - 1, c - 2, ch, 3); mod(r - 1, c - 1, ch, 4); mod(r - 1, c, ch, 5); mod(r, c - 2, ch, 6); mod(r, c - 1, ch, 7); mod(r, c, ch, 8); }
+    function corner1(ch) { mod(nrow - 1, 0, ch, 1); mod(nrow - 1, 1, ch, 2); mod(nrow - 1, 2, ch, 3); mod(0, ncol - 2, ch, 4); mod(0, ncol - 1, ch, 5); mod(1, ncol - 1, ch, 6); mod(2, ncol - 1, ch, 7); mod(3, ncol - 1, ch, 8); }
+    function corner2(ch) { mod(nrow - 3, 0, ch, 1); mod(nrow - 2, 0, ch, 2); mod(nrow - 1, 0, ch, 3); mod(0, ncol - 4, ch, 4); mod(0, ncol - 3, ch, 5); mod(0, ncol - 2, ch, 6); mod(0, ncol - 1, ch, 7); mod(1, ncol - 1, ch, 8); }
+    function corner3(ch) { mod(nrow - 3, 0, ch, 1); mod(nrow - 2, 0, ch, 2); mod(nrow - 1, 0, ch, 3); mod(0, ncol - 2, ch, 4); mod(0, ncol - 1, ch, 5); mod(1, ncol - 1, ch, 6); mod(2, ncol - 1, ch, 7); mod(3, ncol - 1, ch, 8); }
+    function corner4(ch) { mod(nrow - 1, 0, ch, 1); mod(nrow - 1, ncol - 1, ch, 2); mod(0, ncol - 3, ch, 3); mod(0, ncol - 2, ch, 4); mod(0, ncol - 1, ch, 5); mod(1, ncol - 3, ch, 6); mod(1, ncol - 2, ch, 7); mod(1, ncol - 1, ch, 8); }
+    do {
+      if (row === nrow && col === 0) corner1(chr++);
+      if (row === nrow - 2 && col === 0 && ncol % 4) corner2(chr++);
+      if (row === nrow - 2 && col === 0 && ncol % 8 === 4) corner3(chr++);
+      if (row === nrow + 4 && col === 2 && !(ncol % 8)) corner4(chr++);
+      do { if (row < nrow && col >= 0 && !a[row * ncol + col]) utah(row, col, chr++); row -= 2; col += 2; } while (row >= 0 && col < ncol);
+      row += 1; col += 3;
+      do { if (row >= 0 && col < ncol && !a[row * ncol + col]) utah(row, col, chr++); row += 2; col -= 2; } while (row < nrow && col >= 0);
+      row += 3; col += 1;
+    } while (row < nrow || col < ncol);
+    if (!a[nrow * ncol - 1]) { a[nrow * ncol - 1] = 1; a[nrow * ncol - ncol - 2] = 1; }
+    return a;
+  }
+  // The finished symbol: rows from the top, true for a dark square. No clear space around it; the label adds that.
+  function dataMatrix(text) {
+    var cw = dmCodewords(text), S = null, r, c;
+    DM_SIZES.forEach(function (z) { if (!S && z.data >= cw.length) S = z; });
+    if (!S || !cw.length) throw new Error('Data Matrix: 1 to 12 codewords');
+    if (cw.length < S.data) cw.push(129);                                      // end of the message
+    while (cw.length < S.data) { var v = 129 + ((149 * (cw.length + 1)) % 253) + 1; cw.push(v > 254 ? v - 254 : v); }
+    var all = cw.concat(dmEcc(cw, S.ecc)), m = S.n - 2, map = dmPlace(m, m), rows = [];
+    for (r = 0; r < S.n; r++) {
+      var line = [];
+      for (c = 0; c < S.n; c++) {
+        var dark;
+        if (c === 0 || r === S.n - 1) dark = true;               // the solid L: left side and bottom
+        else if (r === 0) dark = c % 2 === 0;                    // the broken edges: top and right
+        else if (c === S.n - 1) dark = r % 2 === 1;
+        else { var k = map[(r - 1) * m + (c - 1)]; dark = k === 1 ? true : k < 10 ? false : !!(all[Math.floor(k / 10) - 1] & (1 << (8 - k % 10))); }
+        line.push(dark);
+      }
+      rows.push(line);
+    }
+    return rows;
+  }
+
+  var DOT = 72 / 203;       // one dot of a 203 dpi thermal printer, in points
   var LAYOUTS = {
     sheet30: { name: 'Sheet of 30 (Avery 5160 size)', pageW: 612, pageH: 792, cols: 3, rows: 10, w: 189, h: 72, left: 13.5, topMargin: 36, pitchX: 198, pitchY: 72, module: 1.2 },
     // roll labels: one bar module is 3 dots of a 203 dpi thermal printer (3 x 72 / 203 pt), so every bar lands on whole dots
     roll2x1: { name: 'Roll label, 2 x 1 in', pageW: 144, pageH: 72, cols: 1, rows: 1, w: 144, h: 72, left: 0, topMargin: 0, pitchX: 144, pitchY: 72, module: 1.064, text: 6, lines: 3 },
-    roll225: { name: 'Roll label, 2.25 x 1.25 in', pageW: 162, pageH: 90, cols: 1, rows: 1, w: 162, h: 90, left: 0, topMargin: 0, pitchX: 162, pitchY: 90, module: 1.064, text: 6.5, lines: 3 }
+    roll225: { name: 'Roll label, 2.25 x 1.25 in', pageW: 162, pageH: 90, cols: 1, rows: 1, w: 162, h: 90, left: 0, topMargin: 0, pitchX: 162, pitchY: 90, module: 1.064, text: 6.5, lines: 3 },
+    // B13 small stickers: a square code of 5-dot squares (60 dots a side) with the number beside it. Needs a 2D scanner.
+    small15: { name: 'Small roll label, 1.5 x 0.5 in, square code', kind: 'dm', pageW: 108, pageH: 36, cols: 1, rows: 1, w: 108, h: 36, left: 0, topMargin: 0, pitchX: 108, pitchY: 36, dm: 5 * DOT, dmLeft: 10 * DOT, dmBottom: 20 * DOT, gap: 9 * DOT, num: 12, text: 5.5, lines: 1 },
+    small1: { name: 'Small roll label, 1 x 0.5 in, square code (too narrow for a Rollo)', kind: 'dm', pageW: 72, pageH: 36, cols: 1, rows: 1, w: 72, h: 36, left: 0, topMargin: 0, pitchX: 72, pitchY: 36, dm: 5 * DOT, dmLeft: 8 * DOT, dmBottom: 20 * DOT, gap: 7 * DOT, num: 9, text: 5, lines: 1 }
   };
+  // B13: the square code on the left, the number in bold beside it, one short line of description if there is room
+  function dmLabelOps(label, L, x0, y0) {
+    var code = label.code ? ascii(String(label.code)).slice(0, 8) : pad7(label.num);
+    var M = dataMatrix(code), n = M.length, X = L.dm, left = x0 + L.dmLeft, bottom = y0 + L.dmBottom, ops = [];
+    M.forEach(function (row, r) {
+      var c = 0;
+      while (c < n) {
+        if (!row[c]) { c++; continue; }
+        var s = c; while (c < n && row[c]) c++;                               // one rectangle for each run of dark squares
+        ops.push(f2(left + s * X) + ' ' + f2(bottom + (n - 1 - r) * X) + ' ' + f2((c - s) * X) + ' ' + f2(X) + ' re');
+      }
+    });
+    ops.push('f');
+    var tx = left + n * X + L.gap, room = x0 + L.w - 6 * DOT - tx, size = L.num;
+    while (size > 6 && textWidth(code, size) > room) size -= 0.5;
+    var line = label.text && L.lines ? wrapLines(label.text, L.text, room, 1)[0] : '';
+    ops.push('BT /F2 ' + size + ' Tf ' + f2(tx) + ' ' + f2(y0 + (line ? 18.5 : 14)) + ' Td ' + pdfText(code) + ' Tj ET');
+    if (line) ops.push('BT /F1 ' + L.text + ' Tf ' + f2(tx) + ' ' + f2(y0 + 10) + ' Td ' + pdfText(line) + ' Tj ET');
+    return ops.join('\n');
+  }
 
   // One label drawn with its bottom-left corner at (x0, y0). B9: the number and a short description, never a cost.
   function labelOps(label, L, x0, y0) {
+    if (L.kind === 'dm') return dmLabelOps(label, L, x0, y0);
     var ops = [];
     var code = label.code ? ascii(String(label.code)).slice(0, 8) : pad7(label.num);
     var b = code128Bars(code), X = L.module;
@@ -2379,11 +2488,15 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
 
   // U2: which column holds what, read off the headings. The person can change every choice.
   var SHEET_FIELDS = [['name', 'Card or item name'], ['price', 'Price paid'], ['qty', 'How many'], ['seller', 'Seller'], ['ref', 'Order number'], ['date', 'Date bought'],
-    ['tracking', 'Tracking number'], ['ship', 'Shipping'], ['tax', 'Tax'], ['num', 'Number it already has'], ['link', 'Listing link'], ['note', 'Notes']];
+    ['tracking', 'Tracking number'], ['ship', 'Shipping'], ['tax', 'Tax'], ['num', 'Number it already has'], ['link', 'Listing link'], ['note', 'Notes'],
+    ['cert', 'Cert number'], ['grader', 'Grading company'], ['grade', 'Grade']];
   function fieldOfHeading(h) {
     h = String(h == null ? '' : h).toLowerCase().trim();
     if (!h || h.length > 32 || /\d/.test(h)) return '';         // a heading is short and has no digits; a card's name usually has both
     if (/\btrack(ing)?\b/.test(h)) return 'tracking';
+    if (/\bcert/.test(h)) return 'cert';                         // "Cert", "Cert #", "Certification number", "PSA cert"
+    if (/grader|grading|graded by/.test(h)) return 'grader';
+    if (/\bgrade\b/.test(h)) return 'grade';
     if (/serial|barcode|sticker/.test(h)) return 'num';
     if (/\bship(ping)?\b|postage|freight|s\s*&\s*h/.test(h)) return 'ship';
     if (/\btax\b|\bvat\b/.test(h)) return 'tax';
@@ -2397,6 +2510,24 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     if (/note|comment|memo/.test(h)) return 'note';
     if ((/\b(title|item|name|description|product|listing)\b/.test(h) || /^cards?( name| title)?$/.test(h)) && !/(\bid\b|#|number|\bno\b\.?)\s*$/.test(h)) return 'name';
     return '';
+  }
+  /* U7: a graded card's cert number, grading company and grade, read off a listing title when they are written there.
+     A cert is taken only when it is labelled ("Cert 12345678", "cert #...") or is a number of 8 to 10 digits after the
+     company and grade ("PSA 10 12345678"). The company and grade alone are reported too, but a title is never enough
+     to call a card graded: sellers write "PSA 10?" on raw cards. sheetRecords decides (see there). */
+  var SLAB_CO = 'PSA|BGS|BVG|SGC|CGC|CSG|HGA|TAG';
+  function slabOfName(name) {
+    var s = String(name == null ? '' : name), out = { grader: '', grade: '', cert: '' };
+    var g = new RegExp('\\b(' + SLAB_CO + ')\\b[\\s:\\-]*(?:(?:gem|mint|mt|pristine|nm|black label|auth(?:entic)?)[\\s\\-]*){0,3}(10|[1-9](?:\\.5)?)?(?![\\d.])', 'i').exec(s);
+    if (g) { out.grader = g[1].toUpperCase(); out.grade = g[2] || ''; }
+    var c = /\bcert(?:ificate|ification)?\.?\s*(?:#|no\.?|num(?:ber)?\.?)?\s*[:#]?\s*(\d[\d \-]{5,14}\d)(?!\d)/i.exec(s);
+    if (c) out.cert = c[1].replace(/\D/g, '');
+    else if (g && g[2]) {
+      var after = /(?:^|[^\d\/#.])#?(\d{8,10})(?![\d\/.])/.exec(s.slice(g.index + g[0].length));
+      if (after) out.cert = after[1];
+    }
+    if (out.cert.length < 7 || out.cert.length > 12) out.cert = '';
+    return out;
   }
   var PLAIN_AMOUNT = /^\(?-?[$€£]?\s?\d[\d,]*(\.\d+)?\)?$/;
   function guessColumns(rows) {
@@ -2466,7 +2597,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   function sheetRecords(rows, map, opt) {
     opt = opt || {}; map = map || {};
     var col = function (r, f) { var i = map[f]; return typeof i === 'number' && i >= 0 ? (r[i] || '') : ''; };
-    var out = { records: [], rows: 0, items: 0, orders: 0, paidCents: 0, skipped: [], noPrice: 0, badDates: 0, kept: 0 };
+    var out = { records: [], rows: 0, items: 0, orders: 0, paidCents: 0, skipped: [], noPrice: 0, badDates: 0, kept: 0, certs: 0 };
     var source = tidy(opt.source, 60) || 'eBay', fallback = ISO_DAY.test(opt.date || '') ? opt.date : today();
     var groups = {}, order = [];
     (rows || []).slice(opt.header ? 1 : 0).forEach(function (r, i) {
@@ -2501,8 +2632,15 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       if (ship > 0) g.ship += ship;
       if (tax > 0) g.tax += tax;
       var link = col(r, 'link'), note = tidy(col(r, 'note'), 200), stock = !!opt.inHand;
+      // U7: a cert number makes the card a graded one. It comes from its own column, or from the title when it is written there.
+      var inName = slabOfName(name), certCell = tidy(col(r, 'cert'), 40).replace(/\.0+$/, '').replace(/^(cert(ificate|ification)?\.?\s*)?[#:]?\s*/i, '');
+      var cert = /^[A-Za-z0-9][A-Za-z0-9 \-]{3,23}$/.test(certCell) && certCell.replace(/\D/g, '').length >= 5 ? certCell.replace(/\s+/g, '') : inName.cert;      // "none" or "yes" in the column is not a cert
+      var grader = tidy(col(r, 'grader'), 20).toUpperCase() || (cert ? inName.grader : ''), grade = tidy(col(r, 'grade'), 12).replace(/\.0$/, '') || (cert && !tidy(col(r, 'grader'), 20) ? inName.grade : '');
+      if (/^(RAW|NONE|N\/?A|NO|UNGRADED|-)$/.test(grader)) { grader = ''; grade = ''; }
+      var slab = qty === 1 && !!(cert || grader) ? { kind: 'graded' } : null;
+      if (slab) { if (grader) slab.grader = grader; if (grade) slab.grade = grade; if (cert) slab.cert = cert; out.certs += cert ? 1 : 0; }
       var make = function (id, cents, extra) {
-        var it = Object.assign({ id: id, kind: 'raw', name: name, priceCents: cents, status: stock ? 'stock' : 'ordered' }, extra || {});
+        var it = Object.assign({ id: id, kind: 'raw', name: name, priceCents: cents, status: stock ? 'stock' : 'ordered' }, slab || {}, extra || {});
         if (stock) it.arrived = opt.today || today();
         if (note) it.note = note;
         if (link) it.link = link;
@@ -2527,7 +2665,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
         var id = (src === 'ebay' && !part && digits.length >= 8 ? 'e' + digits : 'u' + hash36(key) + hash36(key, 40389)).slice(0, 40);   // an eBay order keeps the id it would have from the prepared file
         chunk.forEach(function (it, i) {
           var o = { line: i + 1, kind: it.kind, name: it.name, priceCents: it.priceCents, status: it.status };
-          ['arrived', 'note', 'link', 'count'].forEach(function (f) { if (it[f]) o[f] = it[f]; });
+          ['arrived', 'note', 'link', 'count', 'grader', 'grade', 'cert'].forEach(function (f) { if (it[f]) o[f] = it[f]; });
           if (it.num) { o.num = it.num; out.kept++; }
           items[id.slice(0, 24) + it.id] = o;        // an item's id is its purchase's id and its sheet row, so two sheets never share one
         });
@@ -2742,14 +2880,14 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     parseMoney: parseMoney, fmtMoney: fmtMoney, centsPlain: centsPlain, split: split,
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
     pad7: pad7, parseNumber: parseNumber, issueNumbers: issueNumbers,
-    code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128,
+    code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128, dataMatrix: dataMatrix, dmCodewords: dmCodewords,
     KIND_LABEL: KIND_LABEL, STATUS_LABEL: STATUS_LABEL, itemTitle: itemTitle,
     LAYOUTS: LAYOUTS, labelsPdf: labelsPdf, ascii: ascii, fit: fit, wrap2: wrap2, wrapLines: wrapLines, textWidth: textWidth,
     scanKey: scanKey, trackingKey: trackingKey, trackingMatches: trackingMatches, looksLikeTracking: looksLikeTracking,
     saleLots: saleLots, lotFee: lotFee, saleTotals: saleTotals, nextAuction: nextAuction, streamLines: streamLines, readPairs: readPairs, guessPairs: guessPairs, MAX_PAIRS: MAX_PAIRS, packPlan: packPlan, packedTotals: packedTotals, sumOf: sumOf, bucketOf: bucketOf, archiveCard: archiveCard, wholeSale: wholeSale, salesByDay: salesByDay, salesByWeek: salesByWeek, weekStart: weekStart, weekLabel: weekLabel, dayLabel: dayLabel, gainPct: gainPct, parsePrices: parsePrices, aucKey: aucKey, aucFromCell: aucFromCell, streamMoney: streamMoney, streamTable: streamTable, streamGroups: streamGroups, guessStream: guessStream, MAX_STREAM: MAX_STREAM,
     cardsOut: cardsOut, takeOut: takeOut, bulkRecords: bulkRecords, BULK_PART: BULK_PART, MAX_BULK: MAX_BULK, lineOrder: lineOrder, MAX_CARDS: MAX_CARDS, placeCode: placeCode, placeOfScan: placeOfScan,
     listRows: listRows, listTotals: listTotals, MAX_LIST: MAX_LIST,
-    parseTable: parseTable, guessColumns: guessColumns, sheetRecords: sheetRecords, readXlsx: readXlsx, SHEET_FIELDS: SHEET_FIELDS, sheetMoney: sheetMoney, parseDay: parseDay, fieldOfHeading: fieldOfHeading,
+    parseTable: parseTable, guessColumns: guessColumns, sheetRecords: sheetRecords, slabOfName: slabOfName, readXlsx: readXlsx, SHEET_FIELDS: SHEET_FIELDS, sheetMoney: sheetMoney, parseDay: parseDay, fieldOfHeading: fieldOfHeading,
     MAX_ITEMS: MAX_ITEMS, cleanImport: cleanImport, planImport: planImport,
     toCsv: toCsv, csvCell: csvCell, uid: uid, today: today, fmtDate: fmtDate, merge: merge
   };
@@ -6001,7 +6139,10 @@ VIEWS.labels = {
       })}</tbody></table>${rows.length > 100 ? html`<div class="empty">Showing the first 100 of ${rows.length.toLocaleString('en-US')}. All ${chosen.length.toLocaleString('en-US')} ticked labels go in the file. To print one order at a time, open the purchase and press Print labels.</div>` : ''}` : html`<div class="empty"><b>Nothing waiting to print</b><span>${this.all ? 'No item has a number yet.' : 'Every system number has had its label printed. Switch to All numbered items to reprint one.'}</span></div>`).s;
     var sheet = this.layout === 'sheet30';
     $('#lb-start-wrap').hidden = !sheet;
-    $('#lb-help').textContent = (sheet ? 'On a part-used sheet, count across then down to the first free label. ' : '') + 'The file is a PDF. Print at 100% scale, not "fit to page", or the bars will not line up with the labels.';
+    var small = (C.LAYOUTS[this.layout] || {}).kind === 'dm';
+    $('#lb-help').textContent = (sheet ? 'On a part-used sheet, count across then down to the first free label. ' : '') +
+      (small ? 'Small stickers carry a square code with the number beside it, so the scanner must be a 2D one (it says 2D or QR on the box). ' : '') +
+      'The file is a PDF. Print at 100% scale, not "fit to page", or the ' + (small ? 'code' : 'bars') + ' will not line up with the labels.';
     var btn = $('#lb-save');
     btn.disabled = !chosen.length || !Store.canSave();
     btn.textContent = !Store.canSave() ? 'Saving files is not available here' : chosen.length ? 'Download ' + plural(chosen.length, 'label') : 'Download label file';
@@ -6591,7 +6732,7 @@ VIEWS.upload = {
           <label class="f c6"><span>A row for more than one card becomes</span><select data-up="qtyAs" id="up-qtyAs"><option value="cards" ${raw(st.qtyAs === 'cards' ? 'selected' : '')}>That many cards, each with its own number</option><option value="lot" ${raw(st.qtyAs === 'lot' ? 'selected' : '')}>One lot with one number</option></select></label>
           <label class="f c6"><span>The price in such a row is</span><select data-up="priceIs" id="up-priceIs"><option value="each" ${raw(st.priceIs === 'each' ? 'selected' : '')}>For each card</option><option value="row" ${raw(st.priceIs === 'row' ? 'selected' : '')}>For the whole row</option></select></label></div>` : ''}
         ${st.map.name < 0 ? html`<div class="note bad" style="margin-top:12px"><div>Pick the column that holds the card or item name.</div></div>` : html`<div class="scroll-x" style="margin-top:14px"><table class="tbl"><thead><tr><th class="num" style="width:56px">Row</th><th style="min-width:190px">Card</th><th class="num">How many</th><th class="num">Price</th><th>Seller</th><th>Order</th><th>Date</th></tr></thead>
-          <tbody>${shown.map(function (r) { var m = C.sheetMoney(cell(r, 'price')), d = C.parseDay(cell(r, 'date')); return html`<tr><td class="num">${r.n}</td><td>${cell(r, 'name') || html`<span class="muted">no name</span>`}</td><td class="num">${cell(r, 'qty') || '1'}</td>
+          <tbody>${shown.map(function (r) { var m = C.sheetMoney(cell(r, 'price')), d = C.parseDay(cell(r, 'date')); return html`<tr><td class="num">${r.n}</td><td>${cell(r, 'name') || html`<span class="muted">no name</span>`}${(function () { var c = String(cell(r, 'cert') || '').trim() || C.slabOfName(cell(r, 'name')).cert; return c ? html`<span class="t2">Cert ${c}</span>` : ''; })()}</td><td class="num">${cell(r, 'qty') || '1'}</td>
             <td class="num">${m == null ? html`<span class="muted">none</span>` : m !== m ? html`<span class="neg">${cell(r, 'price')}</span>` : money(m)}</td><td>${cell(r, 'seller')}</td><td>${cell(r, 'ref')}</td><td style="white-space:nowrap">${d ? C.fmtDate(d) : d === '' ? '' : html`<span class="neg">${cell(r, 'date')}</span>`}</td></tr>`; })}</tbody></table></div>
           <p class="small muted" style="margin-top:6px">The first ${plural(shown.length, 'row')} as the tracker reads ${shown.length === 1 ? 'it' : 'them'}.</p>`}</div>`.s;
     }
@@ -6606,6 +6747,7 @@ VIEWS.upload = {
         <div class="rl"><span>Cards and lots</span><span class="d"></span><span>${p.items.toLocaleString('en-US')}</span></div>
         ${needNums ? html`<div class="rl"><span>New numbers</span><span class="d"></span><span>${needNums.toLocaleString('en-US')}</span></div>` : ''}
         ${p.numbered ? html`<div class="rl"><span>Keeping a number from the sheet</span><span class="d"></span><span>${p.numbered.toLocaleString('en-US')}</span></div>` : ''}
+        ${this.built && this.built.certs ? html`<div class="rl" id="up-certs"><span>Graded, with a cert number</span><span class="d"></span><span>${this.built.certs.toLocaleString('en-US')}</span></div>` : ''}
         ${rline('Total paid', p.paidCents, 'tot')}</div></div>
       <ul class="plain" style="margin-top:12px">
         ${needNums ? html`<li>Each card gets the next free number, in the order of your sheet. Print the stickers straight after.</li>` : st.inHand ? '' : html`<li>The cards come in as On the way. They get their numbers when you receive the package.</li>`}
