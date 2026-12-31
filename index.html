@@ -1510,7 +1510,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
 
   // B7: digits only, leading zeros optional. Returns 1..9,999,999 or null.
   function parseNumber(input) {
-    var t = String(input == null ? '' : input).replace(/[\s#]/g, '');
+    var t = String(input == null ? '' : input).replace(/[\s#]/g, '').replace(/-g(\d{1,2}|\?)?$/i, '');      // typed as it is printed, 0000001-G3 (Y4)
     if (!/^\d{1,12}$/.test(t)) return null;
     var n = parseInt(t, 10);
     return n >= 1 && n <= MAX_NUMBER ? n : null;
@@ -1611,6 +1611,94 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   var KIND_LABEL = { raw: 'Raw card', graded: 'Graded card', pack: 'Sealed pack', lot: 'Lot of cards' };
   var STATUS_LABEL = { ordered: 'On the way', stock: 'In stock', returned: 'Returned', cancelled: 'Cancelled', lost: 'Lost or damaged', void: 'Voided', split: 'Split into cards' };
   // K4: 'split' is a lot with every card taken out. It is worked out from the lot's cards and never stored or chosen by hand.
+
+  /* ---- which bin a card goes in (rules Y1 to Y4, owner 2026-12-31) ----
+     Y1  Group = raw or graded, then sport (NFL, NBA, MLB, Misc), then the price paid. Raw cards are G1 to G20 and graded
+         cards G21 to G40, five price ranges to a sport.
+     Y2  Cents are dropped before the range is picked: $7.99 is in $1 to $7. Under $1 goes with $1 to $7. A card with no
+         price or no known sport has no group yet and prints as G? so it is not put in a wrong bin.
+     Y3  A person decides the sport: on the upload screen, in the sheet's Sport column, or on the card's page. Until they
+         do, the title gives a first guess they can change: words that name another sport or game, then the league, a player, a team, and last the way a season is written.
+     Y4  The group prints after the number (0000001-G3). The barcode holds the number alone, so a scan is unchanged, and
+         the price range itself never prints, because buyers see the sticker. */
+  var LEAGUES = ['NFL', 'NBA', 'MLB', 'Misc'];
+  var PRICE_BANDS = [{ from: 0, to: 7, label: '$1 to $7' }, { from: 8, to: 25, label: '$8 to $25' }, { from: 26, to: 50, label: '$26 to $50' }, { from: 51, to: 200, label: '$51 to $200' }, { from: 201, to: Infinity, label: '$201 and up' }];
+  var LEAGUE_SPORT = { NFL: 'Football', NBA: 'Basketball', MLB: 'Baseball', Misc: 'Other' };
+  function leagueOfSport(v) {
+    var s = String(v == null ? '' : v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!s || /^(na|n a|none|unknown|tbd)$/.test(s)) return '';
+    if (/^(nfl|football|american football|ncaa football|college football|fb)$/.test(s)) return 'NFL';
+    if (/^(nba|basketball|ncaa basketball|college basketball|bk|bball)$/.test(s)) return 'NBA';
+    if (/^(mlb|baseball|bb)$/.test(s)) return 'MLB';
+    return 'Misc';                       // hockey, soccer, Pokemon, racing and everything else someone names
+  }
+  var MISC_WORDS = /\b(pokemon|pikachu|charizard|one piece|yu ?gi ?oh|yugioh|magic the gathering|mtg|lorcana|digimon|dragon ball|disney|marvel|star wars|garbage pail|f1|formula 1|formula one|nascar|racing|indycar|uefa|fifa|soccer|premier league|la liga|bundesliga|mls|futbol|world cup|fc barcelona|real madrid|manchester|liverpool|arsenal|chelsea|psg|paris saint germain|inter miami|nhl|hockey|o pee chee|opc|young guns|ufc|mma|wwe|wrestling|aew|boxing|golf|pga|tennis|wnba|olympics?|usa gymnastics)\b/;
+  var MISC_NAMES = 'lamine yamal|lionel messi|cristiano ronaldo|kylian mbappe|erling haaland|jude bellingham|vinicius|neymar|pele|maradona|christian pulisic|connor mcdavid|connor bedard|sidney crosby|alexander ovechkin|alex ovechkin|wayne gretzky|auston matthews|macklin celebrini|matvei michkov|nathan mackinnon|cale makar|max verstappen|lewis hamilton|charles leclerc|lando norris|oscar piastri|kimi antonelli|george russell|oliver bearman|carlos sainz|fernando alonso|caitlin clark|angel reese|paige bueckers|cameron brink|sabrina ionescu|breanna stewart|aja wilson|tiger woods|scottie scheffler|rory mcilroy|serena williams|carlos alcaraz|muhammad ali|mike tyson|conor mcgregor|john cena|hulk hogan|roman reigns|cody rhodes|the rock|livvy dunne|olivia dunne';
+  var NFL_NAMES = 'josh allen|patrick mahomes|tom brady|joe burrow|lamar jackson|justin herbert|jalen hurts|cj stroud|caleb williams|jayden daniels|drake maye|bo nix|michael penix|jj mccarthy|cam ward|shedeur sanders|jaxson dart|tyler shough|jalen milroe|dillon gabriel|will howard|quinn ewers|kyle mccord|travis hunter|ashton jeanty|bijan robinson|jahmyr gibbs|saquon barkley|derrick henry|christian mccaffrey|jonathan taylor|breece hall|kyren williams|devon achane|omarion hampton|treveyon henderson|quinshon judkins|kaleb johnson|rj harvey|cam skattebo|bucky irving|james cook|josh jacobs|nick chubb|kenneth walker|javonte williams|najee harris|tony pollard|aaron jones|joe mixon|alvin kamara|austin ekeler|dalvin cook|ezekiel elliott|leveon bell|todd gurley|marshawn lynch|adrian peterson|ladainian tomlinson|frank gore|barry sanders|emmitt smith|walter payton|jim brown|eric dickerson|earl campbell|bo jackson|marcus allen|thurman thomas|terrell davis|marshall faulk|curtis martin|jerome bettis|franco harris|gale sayers|oj simpson|jamarr chase|justin jefferson|ceedee lamb|amon ra st brown|puka nacua|nico collins|malik nabers|marvin harrison|rome odunze|brian thomas|ladd mcconkey|xavier worthy|keon coleman|xavier legette|ricky pearsall|jalen coker|tetairoa mcmillan|emeka egbuka|luther burden|matthew golden|jayden higgins|tre harris|elic ayomanor|jack bech|kyle williams|jaylin noel|isaac teslaa|quentin johnston|jordan addison|zay flowers|jaxon smith njigba|tank dell|rashee rice|josh downs|jayden reed|garrett wilson|chris olave|drake london|jameson williams|christian watson|george pickens|jahan dotson|treylon burks|skyy moore|devonta smith|jaylen waddle|elijah moore|rondale moore|kadarius toney|rashod bateman|nico collins|terrace marshall|stefon diggs|trevon diggs|tyreek hill|davante adams|mike evans|chris godwin|cooper kupp|deebo samuel|brandon aiyuk|aj brown|dk metcalf|terry mclaurin|dj moore|diontae johnson|michael pittman|tee higgins|jerry jeudy|courtland sutton|keenan allen|amari cooper|deandre hopkins|odell beckham|julio jones|antonio brown|calvin johnson|larry fitzgerald|andre johnson|randy moss|terrell owens|marvin harrison jr|jerry rice|steve largent|cris carter|michael irvin|tim brown|andre reed|isaac bruce|torry holt|hines ward|reggie wayne|chad johnson|chad ochocinco|steve smith|wes welker|julian edelman|travis kelce|george kittle|mark andrews|sam laporta|trey mcbride|brock bowers|tyler warren|colston loveland|harold fannin|mason taylor|terrance ferguson|oronde gadsden|dalton kincaid|michael mayer|luke musgrave|kyle pitts|tj hockenson|evan engram|david njoku|rob gronkowski|tony gonzalez|antonio gates|jason witten|shannon sharpe|jeremy shockey|trevor lawrence|zach wilson|trey lance|justin fields|mac jones|davis mills|brock purdy|jordan love|tua tagovailoa|kyler murray|baker mayfield|sam darnold|daniel jones|will levis|anthony richardson|bryce young|hendon hooker|aidan oconnell|spencer rattler|joe milton|malik willis|desmond ridder|kenny pickett|matt corral|sam howell|dak prescott|jared goff|kirk cousins|matthew stafford|russell wilson|aaron rodgers|geno smith|derek carr|deshaun watson|jimmy garoppolo|carson wentz|jameis winston|marcus mariota|ryan tannehill|gardner minshew|jacoby brissett|peyton manning|eli manning|archie manning|arch manning|drew brees|ben roethlisberger|philip rivers|matt ryan|cam newton|andrew luck|robert griffin|tony romo|michael vick|donovan mcnabb|steve mcnair|kurt warner|brett favre|troy aikman|steve young|joe montana|john elway|dan marino|jim kelly|warren moon|randall cunningham|boomer esiason|phil simms|terry bradshaw|roger staubach|joe namath|johnny unitas|bart starr|fran tarkenton|ken stabler|len dawson|dan fouts|doug flutie|tim tebow|johnny manziel|micah parsons|tj watt|jj watt|myles garrett|nick bosa|joey bosa|maxx crosby|aidan hutchinson|will anderson|jalen carter|chris jones|aaron donald|von miller|khalil mack|fred warner|roquan smith|luke kuechly|bobby wagner|patrick surtain|sauce gardner|jalen ramsey|derek stingley|christian gonzalez|devon witherspoon|kyle hamilton|derwin james|jessie bates|abdul carter|mason graham|jihaad campbell|jalon walker|mykel williams|kobie turner|jared verse|laiatu latu|dallas turner|quinyon mitchell|terrion arnold|cooper dejean|nate wiggins|mekhi blackmon|lawrence taylor|reggie white|deion sanders|ray lewis|ed reed|troy polamalu|brian urlacher|dick butkus|mike singletary|junior seau|ronnie lott|charles woodson|champ bailey|darrelle revis|richard sherman|derrick brooks|warren sapp|john randle|bruce smith|joe greene|jack lambert|patrick willis|clay matthews|jason kelce|quenton nelson|joe thomas|dk metcalf|fernando mendoza|dante moore|ty simpson|garrett nussmeier|drew allar|cade klubnik|jeremiyah love|jeremiah smith|carnell tate|jordyn tyson|makai lemon|kenyon sadiq|dylan sampson|devin neal|bhayshul tuten|jaydon blue|dj giddens|tahj brooks|woody marks|ollie gordon|trevor etienne|travis etienne|rhamondre stevenson|david montgomery|isiah pacheco|rachaad white|chuba hubbard|zach charbonnet|tyjae spears|jaylen warren|trey benson|braelon allen|marshawn lloyd|jaylen wright|blake corum|ray davis|tyrone tracy|jonathon brooks';
+  var NBA_NAMES = 'lebron james|stephen curry|steph curry|michael jordan|kobe bryant|kobe|victor wembanyama|wembanyama|wemby|cooper flagg|luka doncic|nikola jokic|giannis antetokounmpo|giannis|shai gilgeous alexander|shai|anthony edwards|jayson tatum|jaylen brown|kevin durant|james harden|russell westbrook|kyrie irving|kawhi leonard|paul george|jimmy butler|joel embiid|damian lillard|devin booker|donovan mitchell|trae young|ja morant|zion williamson|lamelo ball|lonzo ball|liangelo ball|anthony davis|karl anthony towns|jalen brunson|tyrese haliburton|tyrese maxey|paolo banchero|chet holmgren|jalen williams|jabari smith|keegan murray|jaden ivey|bennedict mathurin|shaedon sharpe|scoot henderson|brandon miller|amen thompson|ausar thompson|jaime jaquez|dereck lively|brandin podziemski|keyonte george|gradey dick|cason wallace|bilal coulibaly|anthony black|jordan hawkins|trayce jackson davis|gg jackson|cade cunningham|jalen green|evan mobley|scottie barnes|franz wagner|josh giddey|jalen suggs|alperen sengun|cam thomas|jonathan kuminga|moses moody|davion mitchell|chris duarte|trey murphy|herb jones|austin reaves|ayo dosunmu|jalen johnson|james wiseman|deni avdija|patrick williams|isaac okoro|onyeka okongwu|obi toppin|cole anthony|tyrese maxey|immanuel quickley|desmond bane|payton pritchard|jaden mcdaniels|rj barrett|darius garland|coby white|cam reddish|rui hachimura|deandre hunter|tyler herro|jordan poole|nic claxton|deandre ayton|marvin bagley|jaren jackson|michael porter|mikal bridges|miles bridges|collin sexton|kevin knox|jalen duren|walker kessler|mark williams|nikola jovic|andrew nembhard|zaccharie risacher|alex sarr|reed sheppard|stephon castle|ron holland|tidjane salaun|donovan clingan|rob dillingham|zach edey|cody williams|matas buzelis|nikola topic|devin carter|bub carrington|kelel ware|jared mccain|dalton knecht|jaylon tyson|yves missi|bronny james|ajay mitchell|quinten post|dylan harper|vj edgecombe|kon knueppel|ace bailey|tre johnson|jeremiah fears|egor demin|collin murray boyles|khaman maluach|cedric coward|noa essengue|derik queen|carter bryant|thomas sorber|yang hansen|joan beringer|walter clayton|nolan traore|kasparas jakucionis|will riley|drake powell|asa newell|nique clifford|jase richardson|ben saraf|danny wolf|hugo gonzalez|liam mcneeley|rasheer fleming|ryan kalkbrenner|aj dybantsa|darryn peterson|cameron boozer|cayden boozer|nate ament|mikel brown|shaquille oneal|shaq|magic johnson|larry bird|kareem abdul jabbar|wilt chamberlain|bill russell|jerry west|oscar robertson|julius erving|dr j|elgin baylor|moses malone|charles barkley|karl malone|john stockton|patrick ewing|hakeem olajuwon|david robinson|tim duncan|tony parker|manu ginobili|scottie pippen|dennis rodman|isiah thomas|clyde drexler|dominique wilkins|reggie miller|gary payton|shawn kemp|penny hardaway|anfernee hardaway|grant hill|allen iverson|vince carter|tracy mcgrady|ray allen|paul pierce|kevin garnett|jason kidd|steve nash|dirk nowitzki|yao ming|dwyane wade|chris bosh|carmelo anthony|dwight howard|chris paul|derrick rose|blake griffin|deandre jordan|john wall|demar derozan|kyle lowry|klay thompson|draymond green|rajon rondo|pau gasol|marc gasol|kevin love|lamarcus aldridge|demarcus cousins|bradley beal|zach lavine|andrew wiggins|jabari parker|julius randle|domantas sabonis|arvydas sabonis|brandon ingram|jamal murray|pascal siakam|og anunoby|fred vanvleet|bam adebayo|deaaron fox|jarrett allen|dejounte murray|myles turner|kristaps porzingis|jrue holiday|khris middleton|rudy gobert|ben simmons|markelle fultz|lauri markkanen|john collins|kyle kuzma|josh hart|derrick white|al horford|alonzo mourning|chris webber|latrell sprewell|muggsy bogues|spud webb|dikembe mutombo|bill walton|pete maravich|george gervin|bernard king|james worthy|robert parish|kevin mchale|dennis johnson|joe dumars|toni kukoc|horace grant|steve kerr|robert horry|lamar odom|jeremy lin';
+  var MLB_NAMES = 'shohei ohtani|ohtani|aaron judge|mike trout|bryce harper|juan soto|ronald acuna|mookie betts|fernando tatis|vladimir guerrero|bobby witt|julio rodriguez|gunnar henderson|adley rutschman|elly de la cruz|corbin carroll|paul skenes|jackson chourio|jackson holliday|jackson merrill|wyatt langford|junior caminero|james wood|dylan crews|roman anthony|jasson dominguez|yoshinobu yamamoto|roki sasaki|jac caglianone|nick kurtz|jacob wilson|kristian campbell|marcelo mayer|cam smith|chase burns|bubba chandler|jacob misiorowski|cade horton|luke keaschall|coby mayo|samuel basallo|drake baldwin|agustin ramirez|matt shaw|kumar rocker|jack leiter|travis bazzana|charlie condon|konnor griffin|jesus made|leo de vries|max clark|walker jenkins|sebastian walcott|ethan salas|kevin mcgonigle|bryce eldridge|carson williams|trey yesavage|nolan mclean|jonah tong|carter jensen|colson montgomery|kyle teel|chase dollander|kyle manzardo|colton cowser|heston kjerstad|evan carter|noelvi marte|matt mclain|spencer steer|christian encarnacion strand|royce lewis|triston casas|anthony volpe|jordan walker|masyn winn|nolan gorman|brett baty|francisco alvarez|mark vientos|ronny mauricio|kodai senga|michael harris|spencer strider|vaughn grissom|austin riley|ozzie albies|matt olson|freddie freeman|max muncy|will smith|clayton kershaw|walker buehler|tyler glasnow|blake snell|corey seager|marcus semien|adolis garcia|jacob degrom|max scherzer|justin verlander|gerrit cole|carlos rodon|giancarlo stanton|gleyber torres|anthony rizzo|jose altuve|alex bregman|yordan alvarez|kyle tucker|jeremy pena|framber valdez|hunter brown|jose ramirez|andres gimenez|steven kwan|emmanuel clase|tarik skubal|riley greene|spencer torkelson|kerry carpenter|casey mize|luis robert|eloy jimenez|dylan cease|garrett crochet|rafael devers|jarren duran|ceddanne rafaela|trevor story|bo bichette|george springer|kevin gausman|randy arozarena|wander franco|yandy diaz|shane mcclanahan|cal raleigh|logan gilbert|george kirby|bryan woo|byron buxton|carlos correa|joe ryan|pablo lopez|vinnie pasquantino|cole ragans|salvador perez|trea turner|kyle schwarber|jt realmuto|zack wheeler|aaron nola|cristopher sanchez|andrew painter|francisco lindor|pete alonso|brandon nimmo|edwin diaz|cj abrams|macKenzie gore|christian yelich|corbin burnes|brandon woodruff|william contreras|willson contreras|pete crow armstrong|seiya suzuki|dansby swanson|nico hoerner|shota imanaga|justin steele|ian happ|oneil cruz|kebryan hayes|bryan reynolds|andrew mccutchen|jared jones|nolan arenado|paul goldschmidt|hunter greene|nick lodolo|andrew abbott|tyler stephenson|manny machado|xander bogaerts|luis arraez|joe musgrove|yu darvish|logan webb|matt chapman|jung hoo lee|heliot ramos|ketel marte|zac gallen|brandon pfaadt|jordan lawlar|ezequiel tovar|nolan jones|kris bryant|charlie blackmon|jazz chisholm|sandy alcantara|eury perez|derek jeter|ken griffey|mickey mantle|babe ruth|lou gehrig|ty cobb|honus wagner|jackie robinson|hank aaron|willie mays|roberto clemente|ted williams|joe dimaggio|yogi berra|stan musial|sandy koufax|bob gibson|nolan ryan|tom seaver|steve carlton|reggie jackson|pete rose|johnny bench|joe morgan|mike schmidt|george brett|cal ripken|rickey henderson|tony gwynn|ryne sandberg|kirby puckett|don mattingly|wade boggs|roger clemens|greg maddux|randy johnson|pedro martinez|john smoltz|tom glavine|mariano rivera|jorge posada|bernie williams|andy pettitte|alex rodriguez|manny ramirez|david ortiz|ichiro suzuki|ichiro|albert pujols|miguel cabrera|barry bonds|mark mcgwire|sammy sosa|jose canseco|frank thomas|jeff bagwell|craig biggio|chipper jones|andruw jones|mike piazza|ivan rodriguez|jim thome|todd helton|larry walker|vladimir guerrero sr|roy halladay|johan santana|felix hernandez|cc sabathia|tim lincecum|buster posey|madison bumgarner|joey votto|dustin pedroia|evan longoria|adrian beltre|robinson cano|david wright|joe mauer|ryan howard|chase utley|jimmy rollins|josh hamilton|stephen strasburg|ozzie smith|robin yount|paul molitor|dave winfield|andre dawson|gary carter|dwight gooden|darryl strawberry|dennis eckersley|bo bichette|satchel paige|ernie banks|harmon killebrew|carl yastrzemski|jim palmer|brooks robinson|frank robinson|willie mccovey|eddie mathews|warren spahn|whitey ford|roger maris|fernando valenzuela|hideo nomo|hideki matsui|munetaka murakami|kazuma okamoto';
+  // names shared by two leagues are left out here on purpose: Giants, Cardinals, Rangers, Kings, Jets and Panthers
+  var NFL_TEAMS = 'bills|dolphins|patriots|ravens|bengals|browns|steelers|texans|colts|jaguars|titans|broncos|chiefs|raiders|chargers|cowboys|eagles|commanders|redskins|bears|lions|packers|vikings|falcons|saints|buccaneers|49ers|niners|seahawks|new york giants football|arizona cardinals|carolina panthers|new york jets|los angeles rams|la rams|oilers football|heisman|super bowl';
+  var NBA_TEAMS = 'celtics|knicks|nets|76ers|sixers|raptors|bulls|cavaliers|cavs|pistons|pacers|bucks|hawks|hornets|heat|magic|wizards|nuggets|timberwolves|thunder|trail blazers|blazers|jazz|warriors|clippers|lakers|suns|sacramento kings|mavericks|mavs|rockets|grizzlies|pelicans|spurs|supersonics|sonics';
+  var MLB_TEAMS = 'yankees|red sox|blue jays|orioles|rays|white sox|guardians|indians|tigers|royals|twins|astros|angels|athletics|mariners|texas rangers|braves|marlins|mets|phillies|nationals|cubs|reds|brewers|pirates|st louis cardinals|diamondbacks|dbacks|rockies|dodgers|padres|san francisco giants|expos';
+  function nameSet(list) { var m = {}; list.split('|').forEach(function (n) { m[n.toLowerCase()] = true; }); return m; }
+  var NAME_LISTS = [['Misc', nameSet(MISC_NAMES)], ['NFL', nameSet(NFL_NAMES)], ['NBA', nameSet(NBA_NAMES)], ['MLB', nameSet(MLB_NAMES)]];
+  var TEAM_LISTS = [['NFL', nameSet(NFL_TEAMS)], ['NBA', nameSet(NBA_TEAMS)], ['MLB', nameSet(MLB_TEAMS)]];
+  function plainWords(t) {
+    return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['\u2019`.]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // counts how many of a list's names are written in the title, a word at a time, so the lists can be long
+  function hitsIn(words, lists) {
+    var out = {}, any = false;
+    for (var i = 0; i < words.length; i++) {
+      var s = '';
+      for (var k = 0; k < 4 && i + k < words.length; k++) {
+        s = k ? s + ' ' + words[i + k] : words[i];
+        for (var j = 0; j < lists.length; j++) if (lists[j][1][s] === true) { out[lists[j][0]] = (out[lists[j][0]] || 0) + k + 1; any = true; }
+      }
+    }
+    return any ? out : null;
+  }
+  function topOf(h) {       // the league with the most words behind it; a tie says nothing
+    var best = '', n = 0, tie = false;
+    Object.keys(h || {}).forEach(function (l) { if (h[l] > n) { best = l; n = h[l]; tie = false; } else if (h[l] === n) tie = true; });
+    return tie ? '' : best;
+  }
+  function leagueOfTitle(title) {
+    var t = plainWords(title); if (!t) return '';
+    var words = t.split(' ');
+    if (/pokemon/.test(t) || MISC_WORDS.test(t)) return 'Misc';
+    var says = { NFL: /\b(nfl|football)\b/.test(t), NBA: /\b(nba|basketball|hoops)\b/.test(t), MLB: /\b(mlb|baseball)\b/.test(t) }, said = LEAGUES.filter(function (l) { return says[l]; });
+    if (said.length === 1) return said[0];
+    var who = topOf(hitsIn(words, NAME_LISTS)); if (who) return who;
+    var team = topOf(hitsIn(words, TEAM_LISTS)); if (team) return team;
+    // a season written over two years ("2024-25") on a Panini, Topps or Fleer card is basketball once hockey and soccer are ruled out
+    if (/\b(19|20)\d\d (\d\d)\b/.test(t) && /^\D*(19|20)(\d\d)[-\/](\d\d)\b/.test(String(title))) {
+      var y = /(19|20)(\d\d)[-\/](\d\d)\b/.exec(String(title));
+      if (y && (+y[2] + 1) % 100 === +y[3] && /\b(panini|topps|prizm|optic|donruss|select|mosaic|fleer|skybox|upper deck|bowman|chronicles|revolution|court kings)\b/.test(t)) return 'NBA';
+    }
+    return '';
+  }
+  function bandOf(cents) {
+    if (!(cents > 0)) return -1;
+    var d = Math.floor(cents / 100);
+    for (var i = PRICE_BANDS.length - 1; i > 0; i--) if (d >= PRICE_BANDS[i].from) return i;
+    return 0;
+  }
+  // 1 to 40, or 0 when the sport or the price is not known. o: { graded, league, cents }
+  function groupNo(o) {
+    var l = LEAGUES.indexOf(o.league), b = bandOf(o.cents);
+    return l < 0 || b < 0 ? 0 : (o.graded ? 20 : 0) + l * 5 + b + 1;
+  }
+  function groupInfo(n) {
+    if (!(n >= 1 && n <= 40)) return null;
+    var k = (n - 1) % 20, l = LEAGUES[Math.floor(k / 5)], b = PRICE_BANDS[k % 5];
+    return { n: n, code: 'G' + n, graded: n > 20, league: l, band: b.label, text: (n > 20 ? 'Graded' : 'Raw') + ' ' + l + ', ' + b.label };
+  }
+  function cardGroup(it, title, cents) {
+    return groupNo({ graded: it.kind === 'graded', league: leagueOfSport(it.sport) || leagueOfTitle(title), cents: cents });
+  }
+  function groupCode(n) { return n ? 'G' + n : 'G?'; }
 
   function itemTitle(it) {
     // T1: a listing title, kept word for word, is the title until someone clears it
@@ -1790,7 +1878,8 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     });
     ops.push('f');
     var tx = left + n * X + L.gap, room = x0 + L.w - 6 * DOT - tx, size = L.num;
-    while (size > 6 && textWidth(code, size) > room) size -= 0.5;
+    code = label.group ? code + '-' + ascii(String(label.group)) : code;      // Y4: printed beside the code, never inside it
+    while (size > 5 && textWidth(code, size) > room) size -= 0.5;
     var line = label.text && L.lines ? wrapLines(label.text, L.text, room, 1)[0] : '';
     ops.push('BT /F2 ' + size + ' Tf ' + f2(tx) + ' ' + f2(y0 + (line ? 18.5 : 14)) + ' Td ' + pdfText(code) + ' Tj ET');
     if (line) ops.push('BT /F1 ' + L.text + ' Tf ' + f2(tx) + ' ' + f2(y0 + 10) + ' Td ' + pdfText(line) + ' Tj ET');
@@ -1811,6 +1900,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     var barBottom = y0 + 17, barTop = y0 + L.h - (many ? first + (lines.length - 1) * lead + 3.5 : 17);   // extra lines of text take their room from the bars
     b.bars.forEach(function (r) { ops.push(f2(bx + r[0] * X) + ' ' + f2(barBottom) + ' ' + f2(r[1] * X) + ' ' + f2(barTop - barBottom) + ' re'); });
     ops.push('f');
+    if (label.group) code += '-' + ascii(String(label.group));      // Y4: printed under the bars, never inside them
     var numW = textWidth(code, 9);
     ops.push('BT /F2 9 Tf ' + f2(x0 + (L.w - numW) / 2) + ' ' + f2(y0 + 7) + ' Td ' + pdfText(code) + ' Tj ET');
     lines.forEach(function (t, i) {
@@ -2487,7 +2577,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   }
 
   // U2: which column holds what, read off the headings. The person can change every choice.
-  var SHEET_FIELDS = [['name', 'Card or item name'], ['price', 'Price paid'], ['qty', 'How many'], ['seller', 'Seller'], ['ref', 'Order number'], ['date', 'Date bought'],
+  var SHEET_FIELDS = [['name', 'Card or item name'], ['price', 'Price paid'], ['sport', 'Sport'], ['qty', 'How many'], ['seller', 'Seller'], ['ref', 'Order number'], ['date', 'Date bought'],
     ['tracking', 'Tracking number'], ['ship', 'Shipping'], ['tax', 'Tax'], ['num', 'Number it already has'], ['link', 'Listing link'], ['note', 'Notes'],
     ['cert', 'Cert number'], ['grader', 'Grading company'], ['grade', 'Grade']];
   function fieldOfHeading(h) {
@@ -2497,6 +2587,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     if (/\bcert/.test(h)) return 'cert';                         // "Cert", "Cert #", "Certification number", "PSA cert"
     if (/grader|grading|graded by/.test(h)) return 'grader';
     if (/\bgrade\b/.test(h)) return 'grade';
+    if (/\bsports?\b|\bleague\b/.test(h)) return 'sport';
     if (/serial|barcode|sticker/.test(h)) return 'num';
     if (/\bship(ping)?\b|postage|freight|s\s*&\s*h/.test(h)) return 'ship';
     if (/\btax\b|\bvat\b/.test(h)) return 'tax';
@@ -2597,12 +2688,16 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   function sheetRecords(rows, map, opt) {
     opt = opt || {}; map = map || {};
     var col = function (r, f) { var i = map[f]; return typeof i === 'number' && i >= 0 ? (r[i] || '') : ''; };
-    var out = { records: [], rows: 0, items: 0, orders: 0, paidCents: 0, skipped: [], noPrice: 0, badDates: 0, kept: 0, certs: 0 };
+    var out = { records: [], rows: 0, items: 0, orders: 0, paidCents: 0, skipped: [], noPrice: 0, badDates: 0, kept: 0, certs: 0, groups: {}, noSport: [], cards: [] };
     var source = tidy(opt.source, 60) || 'eBay', fallback = ISO_DAY.test(opt.date || '') ? opt.date : today();
     var groups = {}, order = [];
     (rows || []).slice(opt.header ? 1 : 0).forEach(function (r, i) {
       var line = r.n || i + 1 + (opt.header ? 1 : 0), skip = function (why) { out.skipped.push({ row: line, why: why }); };
       var name = tidy(col(r, 'name'), 200);
+      if (!name) {      // U8: a graded card can come in on its cert number alone; the cert stands in for the title until someone types one
+        var only = tidy(col(r, 'cert'), 40).replace(/\.0+$/, '').replace(/[^A-Za-z0-9]/g, '');
+        if (only.replace(/\D/g, '').length >= 7 && only.length <= 14) name = tidy([tidy(col(r, 'grader'), 20).toUpperCase() || 'Graded card,', tidy(col(r, 'grade'), 12).replace(/\.0$/, ''), 'cert ' + only].filter(Boolean).join(' '), 200);
+      }
       if (!name) {      // a row with a price or an order number but no name is a mistake worth showing; a row of stray marks is not
         if (['price', 'ref', 'num', 'tracking'].some(function (f) { return col(r, f) && !/^(0|0\.0+|false|true)$/i.test(col(r, f)); })) skip('It has no card or item name.');
         return;
@@ -2639,8 +2734,15 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       if (/^(RAW|NONE|N\/?A|NO|UNGRADED|-)$/.test(grader)) { grader = ''; grade = ''; }
       var slab = qty === 1 && !!(cert || grader) ? { kind: 'graded' } : null;
       if (slab) { if (grader) slab.grader = grader; if (grade) slab.grade = grade; if (cert) slab.cert = cert; out.certs += cert ? 1 : 0; }
+      // Y3: the person decides: what they picked for this row on the upload screen, then the sheet's own Sport column. The title is only the first guess.
+      var typed = tidy(col(r, 'sport'), 40), league = (opt.sports && opt.sports[line]) || leagueOfSport(typed) || leagueOfTitle(name);
+      var sport = league ? (league === 'Misc' && !(opt.sports && opt.sports[line]) && /^(hockey|soccer)$/i.test(typed) ? typed.charAt(0).toUpperCase() + typed.slice(1).toLowerCase() : LEAGUE_SPORT[league]) : '';
+      if (!league) out.noSport.push({ row: line, name: name });
+      out.cards.push({ row: line, name: name, league: league, cents: price, graded: !!slab, qty: qty });
       var make = function (id, cents, extra) {
         var it = Object.assign({ id: id, kind: 'raw', name: name, priceCents: cents, status: stock ? 'stock' : 'ordered' }, slab || {}, extra || {});
+        if (sport) it.sport = sport;
+        var gn = groupNo({ graded: it.kind === 'graded', league: league, cents: cents }); out.groups[gn] = (out.groups[gn] || 0) + 1;
         if (stock) it.arrived = opt.today || today();
         if (note) it.note = note;
         if (link) it.link = link;
@@ -2665,7 +2767,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
         var id = (src === 'ebay' && !part && digits.length >= 8 ? 'e' + digits : 'u' + hash36(key) + hash36(key, 40389)).slice(0, 40);   // an eBay order keeps the id it would have from the prepared file
         chunk.forEach(function (it, i) {
           var o = { line: i + 1, kind: it.kind, name: it.name, priceCents: it.priceCents, status: it.status };
-          ['arrived', 'note', 'link', 'count', 'grader', 'grade', 'cert'].forEach(function (f) { if (it[f]) o[f] = it[f]; });
+          ['arrived', 'note', 'link', 'count', 'sport', 'grader', 'grade', 'cert'].forEach(function (f) { if (it[f]) o[f] = it[f]; });
           if (it.num) { o.num = it.num; out.kept++; }
           items[id.slice(0, 24) + it.id] = o;        // an item's id is its purchase's id and its sheet row, so two sheets never share one
         });
@@ -2881,6 +2983,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
     pad7: pad7, parseNumber: parseNumber, issueNumbers: issueNumbers,
     code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128, dataMatrix: dataMatrix, dmCodewords: dmCodewords,
+    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
     KIND_LABEL: KIND_LABEL, STATUS_LABEL: STATUS_LABEL, itemTitle: itemTitle,
     LAYOUTS: LAYOUTS, labelsPdf: labelsPdf, ascii: ascii, fit: fit, wrap2: wrap2, wrapLines: wrapLines, textWidth: textWidth,
     scanKey: scanKey, trackingKey: trackingKey, trackingMatches: trackingMatches, looksLikeTracking: looksLikeTracking,
@@ -3021,8 +3124,14 @@ function workPurchase(pid, p) {
     rec.left = Math.max(0, (rec.count || 0) - rec.out);
     if (!rec.left && rec.status === 'stock') rec.status = 'split';
   });
+  // Y1: the bin each card goes in. Sealed packs, and boxes of them, are not sorted into the card groups.
+  recs.forEach(function (rec) { rec.grp = rec.kind === 'pack' || rec.holds === 'pack' || (rec.lot && rec.lot.holds === 'pack') ? null : C.cardGroup({ kind: rec.kind, sport: rec.sport || (rec.lot && rec.lot.sport) }, rec.title, rec.cost.price); });
   return { doc: p, P: P, recs: recs, ledger: ledger };
 }
+// what prints under the bars: the number, then the group (Y4)
+function groupMark(it) { return it.grp == null ? '' : C.groupCode(it.grp); }
+function stickerNo(it) { var g = groupMark(it); return pad7(it.num) + (g ? '-' + g : ''); }
+function labelFor(it) { return { num: it.num, text: it.title, group: groupMark(it) }; }
 function rebuild() {
   var pc = {}, changedP = {}, anyP = false, pids = Object.keys(S.purchases), live = 0;
   var pend = (S.packed && S.packed.pending) || null, pendS = (S.packed && S.packed.pendingS) || null;     // Z5: a packing that was cut short
@@ -3666,7 +3775,7 @@ function fillNames() {
   });
 }
 function sticker(it, big) {
-  return html`<div class="sticker ${big ? 'big' : ''}"><div class="t">${it.title}</div>${raw(C.barcodeSvg(pad7(it.num), 40))}<div class="n">${pad7(it.num)}</div></div>`;
+  return html`<div class="sticker ${big ? 'big' : ''}"><div class="t">${it.title}</div>${raw(C.barcodeSvg(pad7(it.num), 40))}<div class="n">${stickerNo(it)}</div></div>`;
 }
 function rline(label, cents, cls) { return html`<div class="rl ${cls || ''}"><span>${label}</span><span class="d"></span><span>${money(cents)}</span></div>`; }
 function opt(value, label, cur) { return html`<option value="${value}" ${raw(String(cur) === String(value) ? 'selected' : '')}>${label}</option>`; }
@@ -4222,7 +4331,7 @@ VIEWS.i = {
               })}
               ${rline('Total cost', k.total, 'tot')}</div></div>`}</div></div>
           <div class="panel"><div class="ph"><h2>Details</h2>${w ? html`<button class="btn sm" data-act="edit-item" data-iid="${it.id}">Edit details</button>` : ''}</div><div class="pb"><dl class="kv">
-            ${row('Type', C.KIND_LABEL[it.kind])}${row('Sport', it.sport)}${row('Year', it.year)}${row(it.kind === 'pack' ? 'Product' : it.kind === 'lot' ? 'Description' : 'Set', it.set)}
+            ${row('Type', C.KIND_LABEL[it.kind])}${it.grp == null ? '' : html`<dt>Group</dt><dd id="it-group">${it.grp ? html`<b>${C.groupCode(it.grp)}</b><span class="t2">${C.groupInfo(it.grp).text}</span>` : html`<b>G?</b><span class="t2">${C.leagueOfSport(it.sport) || C.leagueOfTitle(it.title) ? 'It has no price yet.' : 'Its sport is not known. Press Edit details and pick one.'}</span>`}</dd>`}${row('Sport', it.sport)}${row('Year', it.year)}${row(it.kind === 'pack' ? 'Product' : it.kind === 'lot' ? 'Description' : 'Set', it.set)}
             ${isCard || it.kind === 'lot' ? row('Player', it.subject) : ''}${isCard ? html`${row('Card number', it.cardNo)}${row('Parallel', it.parallel)}${row('Serial number', it.serial)}${row('Features', feats)}` : ''}
             ${it.kind === 'graded' ? html`${row('Grading company', it.grader)}${row('Grade', it.grade)}${row('Cert number', it.cert)}` : ''}
             ${it.kind === 'pack' ? row('Format', it.format) : ''}${it.kind === 'lot' ? row(oneOf(it) === 'pack' ? 'Packs in the box' : 'Cards in the lot', it.out ? it.left + ' left of ' + it.count : it.count) : ''}
@@ -4834,7 +4943,7 @@ async function saveLabels(list) {
   list = list.filter(function (it) { return it.num; });
   if (!list.length) return false;
   var layout = VIEWS.labels.layout, nums = list.map(function (it) { return it.num; });
-  var bytes = C.labelsPdf(list.map(function (it) { return { num: it.num, text: it.title }; }), layout, 1);
+  var bytes = C.labelsPdf(list.map(labelFor), layout, 1);
   var lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
   var saved = await Store.saveFile('labels-' + pad7(lo) + (hi > lo ? '-to-' + pad7(hi) : '') + '.pdf', bytes);
   if (!saved) return false;
@@ -6096,7 +6205,7 @@ VIEWS.labels = {
     var self = this;
     if (this.pick) { this.sel = {}; this.pick.forEach(function (id) { self.sel[id] = true; }); this.pick = null; }
     else { this.sel = null; this.all = false; }
-    el.innerHTML = html`<div class="vh"><div><h1>Labels</h1><p class="sub">Tick the items, download the label file, and print it at actual size. Each label carries the barcode, its number and a short description. Cost never prints.</p></div></div>
+    el.innerHTML = html`<div class="vh"><div><h1>Labels</h1><p class="sub">Tick the items, download the label file, and print it at actual size. Each label carries the barcode, its number with its group (like 0000001-G3) and a short description. Cost never prints.</p></div></div>
       <div class="side">
         <div class="panel"><div class="ph"><div class="seg" role="group" aria-label="Which items">
             <button type="button" data-act="labels-mode" data-v="queue" aria-pressed="${tf(!this.all)}">Not printed yet</button>
@@ -6132,10 +6241,10 @@ VIEWS.labels = {
     var live = {}; rows.forEach(function (r) { if (self.sel[r.id]) live[r.id] = true; }); this.sel = live;
     var chosen = rows.filter(function (r) { return live[r.id]; });
     $('#lb-count').textContent = chosen.length + ' of ' + rows.length + ' ticked';
-    $('#lb-list').innerHTML = (rows.length ? html`<table class="tbl"><thead><tr><th style="width:40px"><input type="checkbox" id="lb-all" aria-label="Tick all" ${raw(chosen.length === rows.length ? 'checked' : '')} style="width:18px;height:18px"></th><th>Number</th><th>Item</th><th>Printed</th></tr></thead>
+    $('#lb-list').innerHTML = (rows.length ? html`<table class="tbl"><thead><tr><th style="width:40px"><input type="checkbox" id="lb-all" aria-label="Tick all" ${raw(chosen.length === rows.length ? 'checked' : '')} style="width:18px;height:18px"></th><th>Number</th><th>Item</th><th>Group</th><th>Printed</th></tr></thead>
       <tbody>${rows.slice(0, 100).map(function (it) {
         return html`<tr><td><input type="checkbox" class="lb-on" data-iid="${it.id}" aria-label="Print ${pad7(it.num)}" ${raw(live[it.id] ? 'checked' : '')} style="width:18px;height:18px"></td>
-          <td><span class="no">${pad7(it.num)}</span></td><td><a href="#i-${it.id}">${it.title}</a></td><td class="muted small">${it.lab ? C.fmtDate(it.lab.slice(0, 10)) : 'Not yet'}</td></tr>`;
+          <td><span class="no">${pad7(it.num)}</span></td><td><a href="#i-${it.id}">${it.title}</a></td><td class="nowrap" title="${it.grp ? C.groupInfo(it.grp).text : ''}">${groupMark(it)}</td><td class="muted small">${it.lab ? C.fmtDate(it.lab.slice(0, 10)) : 'Not yet'}</td></tr>`;
       })}</tbody></table>${rows.length > 100 ? html`<div class="empty">Showing the first 100 of ${rows.length.toLocaleString('en-US')}. All ${chosen.length.toLocaleString('en-US')} ticked labels go in the file. To print one order at a time, open the purchase and press Print labels.</div>` : ''}` : html`<div class="empty"><b>Nothing waiting to print</b><span>${this.all ? 'No item has a number yet.' : 'Every system number has had its label printed. Switch to All numbered items to reprint one.'}</span></div>`).s;
     var sheet = this.layout === 'sheet30';
     $('#lb-start-wrap').hidden = !sheet;
@@ -6161,7 +6270,7 @@ ACT['labels-save'] = async function (btn) {
   if (!rows.length || btn.disabled) return;
   btn.disabled = true;
   try {
-    var bytes = C.labelsPdf(rows.map(function (r) { return { num: r.num, text: r.title }; }), v.layout, v.layout === 'sheet30' ? v.startAt : 1);
+    var bytes = C.labelsPdf(rows.map(labelFor), v.layout, v.layout === 'sheet30' ? v.startAt : 1);
     var name = 'labels-' + pad7(rows[0].num) + (rows.length > 1 ? '-to-' + pad7(rows[rows.length - 1].num) : '') + '.pdf';
     var saved = await Store.saveFile(name, bytes);
     if (!saved) return;
@@ -6349,11 +6458,12 @@ function exportItems(list) {
   var head = ['number', 'item', 'type', 'status', 'sport', 'year', 'set_or_product', 'player', 'card_no', 'parallel', 'serial_no', 'rookie', 'autograph', 'relic', 'grader', 'grade', 'cert_no', 'pack_format', 'cards_in_lot', 'location',
     'purchase_no', 'purchase_date', 'channel', 'source', 'seller', 'order_ref', 'bought_by', 'paid_with', 'arrived', 'price', 'shipping_share', 'tax_share', 'fee_share', 'discount_share', 'later_costs', 'total_cost', 'retired_numbers', 'note', 'example', 'listing_link', 'sale', 'lot', 'sold_for', 'selling_fee', 'profit'];
   var yn = function (b) { return b ? 'yes' : ''; };
+  head.push('group');
   var rows = list.map(function (it) {
     var p = it.P.doc, k = it.cost, v = it.status === 'void', m = function (c) { return v ? '' : C.centsPlain(c); };
     return [it.num ? pad7(it.num) : '', it.title, C.KIND_LABEL[it.kind] || '', C.STATUS_LABEL[it.status] || '', it.sport, it.year, it.set, it.subject, it.cardNo, it.parallel, it.serial, yn(it.rc), yn(it.auto), yn(it.relic), it.grader, it.grade, it.cert, it.format, it.count || '', it.loc,
       pno(p.no), p.date, channelLabel(p.channel), p.source, p.seller, p.ref, p.buyer, p.paidWith, it.arrived, m(k.price), m(k.ship), m(k.tax), m(k.fee), m(-k.disc), m(k.extra), m(k.total), (it.old || []).map(pad7).join(' '), it.note, yn(p.example), it.link || '',
-      it.sale ? sno(it.sale.no) : '', it.sale ? it.sale.lot : '', it.sale && it.sale.price != null ? C.centsPlain(it.sale.price) : '', it.sale && it.sale.price != null ? C.centsPlain(it.sale.fee) : '', it.sale && it.sale.profit != null ? C.centsPlain(it.sale.profit) : ''];
+      it.sale ? sno(it.sale.no) : '', it.sale ? it.sale.lot : '', it.sale && it.sale.price != null ? C.centsPlain(it.sale.price) : '', it.sale && it.sale.price != null ? C.centsPlain(it.sale.fee) : '', it.sale && it.sale.profit != null ? C.centsPlain(it.sale.profit) : '', groupMark(it)];
   });
   return saveText(csvName('items'), '﻿' + C.toCsv(head, rows));
 }
@@ -6654,7 +6764,7 @@ VIEWS.upload = {
     var self = this;
     el.innerHTML = html`<a class="crumb" href="#home">&larr; Scan</a>
       <div class="vh"><div><h1>Upload a sheet</h1><p class="sub">Have a list of what you bought? Pick the file or paste the rows, check that the columns line up, and every card gets its own number.</p></div></div>
-      <section class="panel" id="up-1"></section><section class="panel" id="up-2" hidden></section><section class="panel" id="up-3" hidden></section>`.s;
+      <section class="panel" id="up-1"></section><section class="panel" id="up-2" hidden></section><section class="panel" id="up-s" hidden></section><section class="panel" id="up-3" hidden></section>`.s;
     el.onchange = function (e) {
       var t = e.target;
       if (t.id === 'up-file') { if (t.files && t.files[0]) self.take(t.files[0]); t.value = ''; return; }
@@ -6666,6 +6776,14 @@ VIEWS.upload = {
       else if (k === 'source') st.source = t.value;
       else if (k === 'date') st.date = t.value;
       else if (k === 'inHand') st.inHand = t.value === 'yes';
+      else if (k.indexOf('sport-') === 0) {
+        if (!t.value) return;
+        if (k === 'sport-all') self.built.noSport.forEach(function (x) { st.sports[x.row] = t.value; });
+        else st.sports[k.slice(6)] = t.value;
+        self.work(); self.draw(3);
+        if (k === 'sport-all') self.drawSports(); else self.markSport(t);      // the list stays put while someone works down it
+        return;
+      }
       else if (k.indexOf('map-') === 0) st.map[k.slice(4)] = +t.value;
       self.work(); self.draw(k === 'tab' ? 1 : k === 'inHand' ? 3 : 2);
     };
@@ -6690,16 +6808,16 @@ VIEWS.upload = {
       if (sc > score) { score = sc; best = i; }
     });
     var c = cfg(), src = c.srcOnline.indexOf('eBay') >= 0 ? 'eBay' : (c.srcOnline[0] || c.srcPerson[0] || 'eBay');
-    this.st = { name: got.name, sheets: got.sheets, at: best, header: true, map: {}, priceIs: 'each', qtyAs: 'cards', source: src, date: C.today(), inHand: true };
+    this.st = { name: got.name, sheets: got.sheets, at: best, header: true, map: {}, priceIs: 'each', qtyAs: 'cards', source: src, date: C.today(), inHand: true, sports: {} };
     this.pick(best); this.work(); this.draw(1);
   },
-  pick: function (at) { var st = this.st, g = C.guessColumns(st.sheets[at].rows); st.at = at; st.header = g.header; st.map = g.map; st.cols = g.cols; },
+  pick: function (at) { var st = this.st, g = C.guessColumns(st.sheets[at].rows); st.at = at; st.sports = {}; st.header = g.header; st.map = g.map; st.cols = g.cols; },
   // works out the purchases the sheet would add, against what is on file right now
   work: function () {
     var st = this.st; if (!st) { this.built = this.plan = null; return; }
     var c = cfg(), tab = st.sheets[st.at], label = st.name + (tab.name && st.sheets.length > 1 ? ', tab ' + tab.name : '');
     this.built = C.sheetRecords(tab.rows, st.map, { header: st.header, priceIs: st.priceIs, qtyAs: st.qtyAs, source: st.source, channel: c.srcPerson.indexOf(st.source) >= 0 ? 'person' : 'online',
-      date: st.date, inHand: st.inHand, today: C.today(), name: label, floor: S.plan ? S.plan.floor : 0 });
+      date: st.date, inHand: st.inHand, sports: st.sports, today: C.today(), name: label, floor: S.plan ? S.plan.floor : 0 });
     this.plan = C.planImport(this.built.records, S.purchases);
     this.plan.issue = st.inHand;
   },
@@ -6711,11 +6829,13 @@ VIEWS.upload = {
       : st ? html`<p><b>${st.name}</b> <span class="muted">${plural(st.sheets[st.at].rows.length - (st.header ? 1 : 0), 'row')}, ${plural(st.cols || 0, 'column')}</span></p>
           ${st.sheets.length > 1 ? html`<label class="f" style="max-width:340px;margin-top:10px"><span>Which tab</span><select data-up="tab" id="up-tab">${st.sheets.map(function (s, i) { return html`<option value="${i}" ${raw(i === st.at ? 'selected' : '')}>${s.name || 'Sheet ' + (i + 1)} (${plural(s.rows.length, 'row')})</option>`; })}</select></label>` : ''}`
       : html`<div class="drop" id="up-drop"><div class="row"><button class="btn pri" data-act="up-pick">Choose a file</button><span class="muted">or drop it here. CSV and Excel (.xlsx) both work.</span></div>
+          <p class="small muted" style="margin-top:8px">Needed for each card: its title or its cert number, and the price paid. The sport can be picked in the sheet or here. Other columns are left alone.${Store.canSave() ? html` <button type="button" class="linkish" data-act="up-blank">Download a blank sheet</button>` : ''}</p>
           <input type="file" id="up-file" accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></div>
         <label class="f" style="margin-top:14px"><span>Or paste rows copied from Google Sheets or Excel</span><textarea id="up-paste" spellcheck="false" placeholder="Card name, price, seller and so on. One card per line."></textarea></label>
         <div class="row" style="margin-top:8px"><button class="btn sm" data-act="up-paste">Use these rows</button><span class="small muted">One row for each card. Headings in the first row help, but are not needed.</span></div>`}
       ${this.err ? html`<div class="note bad" style="margin-top:12px"><div>${this.err}</div></div>` : ''}</div>`.s;
     $('#up-2').hidden = $('#up-3').hidden = !st || !w;
+    if (!st || !w || this.done) $('#up-s').hidden = true;
     if (!st || !w) return;
     var rows = st.sheets[st.at].rows, first = rows[0] || [], b = this.built, p = this.plan;
     if (from <= 2) {
@@ -6731,24 +6851,27 @@ VIEWS.upload = {
         ${many ? html`<div class="grid" style="margin-top:12px">
           <label class="f c6"><span>A row for more than one card becomes</span><select data-up="qtyAs" id="up-qtyAs"><option value="cards" ${raw(st.qtyAs === 'cards' ? 'selected' : '')}>That many cards, each with its own number</option><option value="lot" ${raw(st.qtyAs === 'lot' ? 'selected' : '')}>One lot with one number</option></select></label>
           <label class="f c6"><span>The price in such a row is</span><select data-up="priceIs" id="up-priceIs"><option value="each" ${raw(st.priceIs === 'each' ? 'selected' : '')}>For each card</option><option value="row" ${raw(st.priceIs === 'row' ? 'selected' : '')}>For the whole row</option></select></label></div>` : ''}
-        ${st.map.name < 0 ? html`<div class="note bad" style="margin-top:12px"><div>Pick the column that holds the card or item name.</div></div>` : html`<div class="scroll-x" style="margin-top:14px"><table class="tbl"><thead><tr><th class="num" style="width:56px">Row</th><th style="min-width:190px">Card</th><th class="num">How many</th><th class="num">Price</th><th>Seller</th><th>Order</th><th>Date</th></tr></thead>
+        ${st.map.name < 0 && st.map.cert < 0 ? html`<div class="note bad" style="margin-top:12px"><div>Pick the column that holds the card or item name, or the one that holds the cert number.</div></div>` : html`<div class="scroll-x" style="margin-top:14px"><table class="tbl"><thead><tr><th class="num" style="width:56px">Row</th><th style="min-width:190px">Card</th><th class="num">How many</th><th class="num">Price</th><th>Seller</th><th>Order</th><th>Date</th></tr></thead>
           <tbody>${shown.map(function (r) { var m = C.sheetMoney(cell(r, 'price')), d = C.parseDay(cell(r, 'date')); return html`<tr><td class="num">${r.n}</td><td>${cell(r, 'name') || html`<span class="muted">no name</span>`}${(function () { var c = String(cell(r, 'cert') || '').trim() || C.slabOfName(cell(r, 'name')).cert; return c ? html`<span class="t2">Cert ${c}</span>` : ''; })()}</td><td class="num">${cell(r, 'qty') || '1'}</td>
             <td class="num">${m == null ? html`<span class="muted">none</span>` : m !== m ? html`<span class="neg">${cell(r, 'price')}</span>` : money(m)}</td><td>${cell(r, 'seller')}</td><td>${cell(r, 'ref')}</td><td style="white-space:nowrap">${d ? C.fmtDate(d) : d === '' ? '' : html`<span class="neg">${cell(r, 'date')}</span>`}</td></tr>`; })}</tbody></table></div>
           <p class="small muted" style="margin-top:6px">The first ${plural(shown.length, 'row')} as the tracker reads ${shown.length === 1 ? 'it' : 'them'}.</p>`}</div>`.s;
     }
     if (this.done) { this.drawDone(); return; }
+    if (from <= 2) { this.more = 0; this.drawSports(); }
     var n = p.fresh.length, needNums = 0, ex = S.examples;
     p.fresh.forEach(function (f) { Object.keys(f.doc.items).forEach(function (id) { var it = f.doc.items[id]; if (it.status === 'stock' && !it.num) needNums++; }); });
     var few = function (list, fn) { return html`${list.slice(0, 6).map(fn)}${list.length > 6 ? html`<div class="small muted">and ${(list.length - 6).toLocaleString('en-US')} more</div>` : ''}`; };
-    $('#up-3').innerHTML = html`<div class="ph"><h2>3. Load</h2></div>
-      <div class="pb"><div class="grid"><label class="f c6"><span>Where are these cards now</span><select data-up="inHand" id="up-inHand"><option value="yes" ${raw(st.inHand ? 'selected' : '')}>In hand: give each one a number now</option><option value="no" ${raw(st.inHand ? '' : 'selected')}>Still on the way: number them when they arrive</option></select></label></div>
+    var gs = Object.keys(b.groups).map(Number).filter(Boolean).sort(function (x, y) { return x - y; }), ns = b.noSport;
+    $('#up-3').innerHTML = html`<div class="ph"><h2>4. Load</h2></div>
+      <div class="pb">${ns.length && n ? html`<div class="note" id="up-nosport" style="margin-bottom:14px"><div><b>${ns.length === 1 ? '1 card has no sport yet.' : ns.length.toLocaleString('en-US') + ' cards have no sport yet.'}</b> Pick one in the list above, or the sticker prints G? and the card has no bin.</div></div>` : ''}<div class="grid"><label class="f c6"><span>Where are these cards now</span><select data-up="inHand" id="up-inHand"><option value="yes" ${raw(st.inHand ? 'selected' : '')}>In hand: give each one a number now</option><option value="no" ${raw(st.inHand ? '' : 'selected')}>Still on the way: number them when they arrive</option></select></label></div>
       <div class="bed" style="margin-top:14px"><div class="receipt"><div class="rh">What will be added</div>
         <div class="rl"><span>Orders</span><span class="d"></span><span>${n.toLocaleString('en-US')}</span></div>
         <div class="rl"><span>Cards and lots</span><span class="d"></span><span>${p.items.toLocaleString('en-US')}</span></div>
         ${needNums ? html`<div class="rl"><span>New numbers</span><span class="d"></span><span>${needNums.toLocaleString('en-US')}</span></div>` : ''}
         ${p.numbered ? html`<div class="rl"><span>Keeping a number from the sheet</span><span class="d"></span><span>${p.numbered.toLocaleString('en-US')}</span></div>` : ''}
         ${this.built && this.built.certs ? html`<div class="rl" id="up-certs"><span>Graded, with a cert number</span><span class="d"></span><span>${this.built.certs.toLocaleString('en-US')}</span></div>` : ''}
-        ${rline('Total paid', p.paidCents, 'tot')}</div></div>
+        ${rline('Total paid', p.paidCents, 'tot')}</div>
+        ${gs.length && n ? html`<div class="receipt" id="up-groups"><div class="rh">Bins these cards go in</div>${gs.map(function (g) { return html`<div class="rl"><span><b>${C.groupCode(g)}</b> ${C.groupInfo(g).text}</span><span class="d"></span><span>${b.groups[g].toLocaleString('en-US')}</span></div>`; })}${b.groups[0] ? html`<div class="rl"><span><b>G?</b> No sport or no price</span><span class="d"></span><span>${b.groups[0].toLocaleString('en-US')}</span></div>` : ''}</div>` : ''}</div>
       <ul class="plain" style="margin-top:12px">
         ${needNums ? html`<li>Each card gets the next free number, in the order of your sheet. Print the stickers straight after.</li>` : st.inHand ? '' : html`<li>The cards come in as On the way. They get their numbers when you receive the package.</li>`}
         ${ex && n ? html`<li>The ${plural(ex, 'example purchase')} on file ${ex === 1 ? 'is' : 'are'} cleared first.</li>` : ''}
@@ -6761,15 +6884,42 @@ VIEWS.upload = {
       <div class="row" style="margin-top:14px"><button class="btn pri" data-act="up-load" id="up-load" ${raw(n || p.fill.length ? '' : 'disabled')}>${n ? 'Load ' + plural(p.items, 'card') : p.fill.length ? 'Add ' + plural(p.fill.length, 'tracking number') : 'Nothing to load'}</button>
         <span class="small" id="up-progress" role="status">${!n && !p.fill.length ? (p.loaded ? 'Everything in this sheet is already on file.' : st.map.name < 0 ? '' : 'No rows could be read as cards.') : ''}</span></div></div>`.s;
   },
+  /* Y3: every card with its sport beside it. The ones with no sport come first; a pick is kept for its row. */
+  more: 0,
+  drawSports: function () {
+    var b = this.built, box = $('#up-s'), st = this.st; if (!box) return;
+    var cards = b ? b.cards : [], ns = b ? b.noSport.length : 0, max = 200 * (this.more + 1);
+    box.hidden = !cards.length || !!this.done;
+    if (!cards.length) return;
+    var order = cards.filter(function (c) { return !c.league; }).concat(cards.filter(function (c) { return c.league; }));
+    box.innerHTML = html`<div class="ph"><h2>3. Set the sport</h2><span class="muted small" id="up-sleft"></span></div>
+      <div class="pb"><p class="small muted" style="margin-bottom:10px">The tracker makes a first guess from the title. Go down the list and change any that are wrong.</p>
+      ${ns > 1 ? html`<div class="row" style="margin-bottom:10px"><span>Set every blank one to</span>${this.sportPick('all', '', 'Sport for every blank card')}</div>` : ''}
+      <div class="scroll-x" style="max-height:460px;overflow:auto"><table class="tbl" id="up-sports"><thead><tr><th class="num" style="width:56px">Row</th><th style="min-width:200px">Card</th><th class="num">Price</th><th style="width:130px">Sport</th><th style="width:70px">Group</th></tr></thead>
+      <tbody>${order.slice(0, max).map(function (c) { return html`<tr data-row="${c.row}"><td class="num">${c.row}</td><td>${c.name}</td><td class="num">${money(c.cents)}</td><td>${VIEWS.upload.sportPick(c.row, c.league, 'Sport for row ' + c.row)}</td><td><b class="up-g">${VIEWS.upload.groupOfRow(c)}</b></td></tr>`; })}</tbody></table></div>
+      ${order.length > max ? html`<div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-act="up-more">Show more</button><span class="small muted">Showing ${max.toLocaleString('en-US')} of ${order.length.toLocaleString('en-US')}. The rest keep the tracker's guess.</span></div>` : ''}</div>`.s;
+    this.left();
+  },
+  sportPick: function (key, cur, label) { return html`<select data-up="sport-${key}" aria-label="${label}" style="width:auto">${cur ? '' : opt('', 'Pick one', '')}${C.LEAGUES.map(function (l) { return opt(l, l, cur); })}</select>`; },
+  groupOfRow: function (c) { var st = this.st, cents = c.qty > 1 && st.qtyAs === 'lot' ? (st.priceIs === 'row' ? c.cents : c.cents * c.qty) : c.qty > 1 && st.priceIs === 'row' ? Math.floor(c.cents / c.qty) : c.cents; return C.groupCode(C.groupNo({ graded: c.graded, league: c.league, cents: cents })); },
+  left: function () { var n = this.built.noSport.length, e = $('#up-sleft'); if (e) e.textContent = n ? n.toLocaleString('en-US') + ' still blank' : 'Every card has a sport'; },
+  markSport: function (sel) {
+    var tr = sel.closest('tr'), row = tr && +tr.getAttribute('data-row'), c = this.built.cards.filter(function (x) { return x.row === row; })[0];
+    if (c) $('.up-g', tr).textContent = this.groupOfRow(c);
+    if (sel.options[0] && !sel.options[0].value) sel.remove(0);
+    this.left();
+  },
   drawDone: function () {
     var d = this.done;
-    $('#up-3').innerHTML = html`<div class="ph"><h2>3. Loaded</h2></div>
+    $('#up-3').innerHTML = html`<div class="ph"><h2>4. Loaded</h2></div>
       <div class="pb"><div class="note go"><div><b>${plural(d.items, 'card')} in ${plural(d.orders, 'order')} loaded.</b>
         <span>${d.nums.length ? (d.nums.length === 1 ? 'It has number ' : 'They have numbers ') + numRange(d.nums) + '.' : 'They are on the way and get their numbers when they arrive.'}</span></div></div>
       <div class="row" style="margin-top:14px">${d.ids.length && Store.canSave() ? html`<button class="btn pri" data-act="up-labels">Print ${plural(d.ids.length, 'sticker')}</button>` : ''}
         <a class="btn" href="#purchases">See the purchases</a><button class="btn quiet" data-act="up-reset">Upload another sheet</button></div></div>`.s;
   }
 };
+ACT['up-blank'] = function () { Store.saveFile('Buy sheet - blank.xlsx', Uint8Array.from(atob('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gn3L2Hfb/WF2//nu5+3ewN8x/HZ/8247e9jcvDfsG2Z/etjtDwb7M2P/vX+/3edv8PdHPkj7zbtfbu4/5g/4ryNv9fb21nJ/Ye7N5rCd/bz7/PFTeJ/P9rsvr/8R1N9+r7+tz08rz0972s/pd+Trr7Tf/8r3jhke314f39LHt/Txjhke318f39PH9/Txjhkev3x9/DJ9/DJ9vGOGx69eH79KH79KH++Y4fHnr48/Tx9/nj7eMcPj16+PX6ePX6ePd8zw+IvXx1+kj79IH++Y4fFl8fr8pz8UkoCXX3IJlhojyhRR8oiSRzhqjJjqW/L+lrzAlhojpgqXvMMlL7GlxoipxiXvccmLbKkxYqpyybtc8jJbaoyY6lzyPpe80JYaI6ZKl7zTJS+1pcaIqdYl73XJi22pMWKqdsm7XfJyW2r8U21qd83bXfN2W2qMmNpd83bXvN2WGiPkD2f40xn+eD7a7jq1u+btrnm7LTVGTO2uebtr3m5LjRFTu2ve7pq321JjxNTumre75u221Bgxtbvm7a55uy01Rkztrnm7a95uS40RU7tr3u6at9tS418qp3a3vN0tb7elxoip3S1vd8vbbakxYmp3y9vd8nZbaoyQv37D37/hL+BH292mdre83S1vt6XGiKndLW93y9ttqTFianfL293ydltqjJja3fJ2t7zdlhojpna3vN0tb7elxoip3S1vd8vbbanx33RTu3ve7p6321JjxNTunre75+221Bgxtbvn7e55uy01Rkzt7nm7e95uS40R8g9s+Bc2/BP7aLv71O6et7vn7bbUGDG1u+ft7nm7LTVGTO3uebt73m5LjRFTu3ve7p6321JjxNTunre75+221Pgplandy7zdy7zdlhojpnYv83Yv83ZbaoyY2r3M273M222pMWJq9zJv9zJvt6XGiKndy7zdy7zdlhoj5FNo8Dk0+CTa0XYvp3Yv83Yv83ZbaoyY2r3M273M222pMWJq9zJv9zJvt6XGiKndy7zdy7zdlho/ozm1e5W3e5W321JjxNTuVd7uVd5uS40RU7tXebtXebstNUZM7V7l7V7l7bbUGDG1e5W3e5W321JjxNTuVd7uVd5uS40R8kly+Cw5fJr8aLtXU7tXebtXebstNUZM7V7l7V7l7bbUGDG1e5W3e5W321LjFxSmdp/n7T7P222pMWJq93ne7vO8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'), function (c) { return c.charCodeAt(0); })).then(function (ok) { if (ok) toast('Blank sheet saved.'); }, function (e) { toast(Store.explain(e), { bad: true }); }); };
+ACT['up-more'] = function () { var v = VIEWS.upload; v.more++; v.drawSports(); };
 ACT['up-pick'] = function () { var f = $('#up-file'); if (f) f.click(); };
 ACT['up-reset'] = function () { var v = VIEWS.upload; v.st = v.built = v.plan = v.done = null; v.err = ''; v.busy = false; v.draw(1); };
 ACT['up-paste'] = function () {
