@@ -2040,8 +2040,16 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   }
 
   var DOT = 72 / 203;       // one dot of a 203 dpi thermal printer, in points
+  /* B14 (owner 2027-01-01): DYMO 30333, the stock in the LabelWriter 550 Turbo. DYMO's driver calls it "30333 1/2 in x 1 in
+     (2 up)" and its page is 1 x 1 inch: two stickers side by side across the roll, each 1/2 inch across and 1 inch along the
+     feed. So the page is exactly that, and each sticker is drawn turned a quarter, to read along its 1 inch side. The driver
+     can print from 4.08 to 69.12 pt across and 4.32 to 65.28 pt along. Everything sits on the printer's 300 dpi dots
+     (0.24 pt): a bar module is 2 dots, with 10 modules of clear space each side. */
+  var D300 = 72 / 300;
   var LAYOUTS = {
-    sheet30: { name: 'Sheet of 30 (Avery 5160 size)', pageW: 612, pageH: 792, cols: 3, rows: 10, w: 189, h: 72, left: 13.5, topMargin: 36, pitchX: 198, pitchY: 72, module: 1.2 },
+    dymo30333: { name: 'DYMO 30333, 1 x 0.5 in, two to a row (LabelWriter 550)', kind: 'turned', exact: true, pageW: 72, pageH: 72, cols: 2, rows: 1, w: 36, h: 72, left: 0, topMargin: 0, pitchX: 36, pitchY: 72, module: 2 * D300, num: 6, room: 57 },
+    // a full page; kept for the sheets printed before 2027-01-01, no longer offered
+    sheet30: { old: true, name: 'Sheet of 30 (Avery 5160 size)', pageW: 612, pageH: 792, cols: 3, rows: 10, w: 189, h: 72, left: 13.5, topMargin: 36, pitchX: 198, pitchY: 72, module: 1.2 },
     // roll labels: one bar module is 3 dots of a 203 dpi thermal printer (3 x 72 / 203 pt), so every bar lands on whole dots
     roll2x1: { name: 'Roll label, 2 x 1 in', pageW: 144, pageH: 72, cols: 1, rows: 1, w: 144, h: 72, left: 0, topMargin: 0, pitchX: 144, pitchY: 72, module: 1.064, text: 6, lines: 3 },
     roll225: { name: 'Roll label, 2.25 x 1.25 in', pageW: 162, pageH: 90, cols: 1, rows: 1, w: 162, h: 90, left: 0, topMargin: 0, pitchX: 162, pitchY: 90, module: 1.064, text: 6.5, lines: 3 },
@@ -2071,9 +2079,31 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     return ops.join('\n');
   }
 
+  /* B14: one sticker of a DYMO 30333 row. Worked out lying flat (72 wide, 36 high), then turned a quarter into its half of the
+     page. Description on top, bars, number under them; 4.6 pt is kept clear at both long edges, so nothing reaches the cut
+     between the two stickers. A short description leaves taller bars. */
+  function turnedLabelOps(label, L, x0, y0) {
+    var code = label.code ? ascii(String(label.code)).slice(0, 8) : pad7(label.num), b = code128Bars(code), X = L.module, W = 72, H = 36, ops = [];
+    var dot = function (v) { return Math.round(v / D300) * D300; };
+    var lines = label.text ? wrapLines(label.text, 5, L.room, 1) : [], size = 5;
+    if (lines.length && lines[0] !== ascii(label.text)) { size = 4.5; lines = wrapLines(label.text, size, L.room, 2); }
+    var first = H - 4.6 - size * 0.72, last = first - (lines.length - 1) * 4.9;
+    var bottom = dot(10.1), top = dot(lines.length ? last - size * 0.22 - 0.6 : H - 4.6), left = dot((W - b.width * X) / 2);
+    ops.push('q 0 1 -1 0 ' + f2(x0 + L.w) + ' ' + f2(y0) + ' cm');
+    // each bar stops a hair (0.03 pt, an eighth of a dot) inside its dots, so a printer program that rounds outward cannot make it a dot fatter
+    b.bars.forEach(function (r) { ops.push(f2(left + r[0] * X + 0.03) + ' ' + f2(bottom) + ' ' + f2(r[1] * X - 0.06) + ' ' + f2(top - bottom) + ' re'); });
+    ops.push('f');
+    var under = label.group ? code + '-' + ascii(String(label.group)) : code;      // Y4: printed under the bars, never inside them
+    ops.push('BT /F2 ' + L.num + ' Tf ' + f2((W - textWidth(under, L.num)) / 2) + ' 4.7 Td ' + pdfText(under) + ' Tj ET');
+    lines.forEach(function (t, i) { ops.push('BT /F1 ' + size + ' Tf ' + f2((W - textWidth(t, size)) / 2) + ' ' + f2(first - i * 4.9) + ' Td ' + pdfText(t) + ' Tj ET'); });
+    ops.push('Q');
+    return ops.join('\n');
+  }
+
   // One label drawn with its bottom-left corner at (x0, y0). B9: the number and a short description, never a cost.
   function labelOps(label, L, x0, y0) {
     if (L.kind === 'dm') return dmLabelOps(label, L, x0, y0);
+    if (L.kind === 'turned') return turnedLabelOps(label, L, x0, y0);
     var ops = [];
     var code = label.code ? ascii(String(label.code)).slice(0, 8) : pad7(label.num);
     var b = code128Bars(code), X = L.module;
@@ -2123,7 +2153,8 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
         ' 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>');
       kids.push(objs.length + ' 0 R');
     });
-    objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+    // B14: the file itself asks for actual size and for the paper that matches its page
+    objs[0] = '<< /Type /Catalog /Pages 2 0 R' + (L.exact ? ' /ViewerPreferences << /PrintScaling /None /PickTrayByPDFSize true >>' : '') + ' >>';
     objs[1] = '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + kids.length + ' >>';
 
     var out = '%PDF-1.4\n', offsets = [];
@@ -5146,9 +5177,10 @@ function ichip(it) {   // S4: "sold" is read from the sale, never stored on the 
 
 // the label stock a person last chose stays chosen on their own computer; it is a convenience, not a record
 var STOCK_KEY = 'tracker.labelStock';
-function labelStock() { try { var k = localStorage.getItem(STOCK_KEY); if (k && C.LAYOUTS[k]) return k; } catch (e) { /* no storage here */ } return 'sheet30'; }
+function labelStock() { try { var k = localStorage.getItem(STOCK_KEY); if (k && C.LAYOUTS[k] && !C.LAYOUTS[k].old) return k; } catch (e) { /* no storage here */ } return 'dymo30333'; }
+function stockKeys() { return Object.keys(C.LAYOUTS).filter(function (k) { return !C.LAYOUTS[k].old; }); }
 function setLabelStock(k) { if (!C.LAYOUTS[k]) return; VIEWS.labels.layout = k; try { localStorage.setItem(STOCK_KEY, k); } catch (e) { /* no storage here */ } }
-function stockSelect(id) { return html`<select id="${id}" aria-label="Label stock" style="width:auto">${Object.keys(C.LAYOUTS).map(function (k) { return opt(k, C.LAYOUTS[k].name, VIEWS.labels.layout); })}</select>`; }
+function stockSelect(id) { return html`<select id="${id}" aria-label="Label stock" style="width:auto">${stockKeys().map(function (k) { return opt(k, C.LAYOUTS[k].name, VIEWS.labels.layout); })}</select>`; }
 
 /* One label file for a list of numbered items, in the order given, then each is marked as printed. */
 async function saveLabels(list) {
@@ -6425,7 +6457,7 @@ VIEWS.labels = {
           <span class="muted small" id="lb-count"></span></div><div class="pb flush scroll-x" id="lb-list"></div></div>
         <div class="stack">
           <div class="panel"><div class="ph"><h2>Print</h2></div><div class="pb" style="display:grid;gap:12px">
-            <label class="f"><span>Label stock</span><select id="lb-layout">${Object.keys(C.LAYOUTS).map(function (k) { return opt(k, C.LAYOUTS[k].name, self.layout); })}</select></label>
+            <label class="f"><span>Label stock</span><select id="lb-layout">${stockKeys().map(function (k) { return opt(k, C.LAYOUTS[k].name, self.layout); })}</select></label>
             <label class="f" id="lb-start-wrap"><span>First free label on the sheet</span><input type="number" id="lb-start" min="1" max="30" step="1" value="${this.startAt}"></label>
             <button type="button" class="btn pri" data-act="labels-save" id="lb-save">Download label file</button>
             <p class="small muted" id="lb-help"></p></div></div>
@@ -6461,7 +6493,8 @@ VIEWS.labels = {
     var sheet = this.layout === 'sheet30';
     $('#lb-start-wrap').hidden = !sheet;
     var small = (C.LAYOUTS[this.layout] || {}).kind === 'dm';
-    $('#lb-help').textContent = (sheet ? 'On a part-used sheet, count across then down to the first free label. ' : '') +
+    if ((C.LAYOUTS[this.layout] || {}).exact) $('#lb-help').innerHTML = html`The file is made for this exact roll: one page is one row of two stickers, filled left then right. <b>It looks sideways on the screen. That is right.</b> In Chrome pick the DYMO LabelWriter 550 Turbo, paper size <b>30333 1/2 in x 1 in (2 up)</b>, and leave Scale on Default.`.s;
+    else $('#lb-help').textContent = (sheet ? 'On a part-used sheet, count across then down to the first free label. ' : '') +
       (small ? 'Small stickers carry a square code with the number beside it, so the scanner must be a 2D one (it says 2D or QR on the box). ' : '') +
       'The file is a PDF. Print at 100% scale, not "fit to page", or the ' + (small ? 'code' : 'bars') + ' will not line up with the labels.';
     var btn = $('#lb-save');
