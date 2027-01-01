@@ -1734,6 +1734,45 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     }
     return null;
   }
+  /* Well-known players by last name alone ("2020 Prizm Mahomes Silver"), from the short lists above. Certain when hardly anyone
+     else in the big list has that last name; otherwise filled in and marked to check. */
+  var NOT_A_NAME = nameSet('green|black|white|brown|gold|silver|young|love|king|price|chase|rose|case|wood|short|star|hunter|rookie|wave|ice|crews|clark|campbell|refractor|the|rock');
+  var FIRST_ONLY = { lebron: 'NBA', shohei: 'MLB', giannis: 'NBA', luka: 'NBA', steph: 'NBA', lamar: 'NFL', lamelo: 'NBA', lamine: 'Misc', saquon: 'NFL', deion: 'NFL' };
+  var CARD_WORDS = nameSet('prizm|optic|select|mosaic|topps|panini|bowman|donruss|fleer|leaf|score|finest|heritage|stadium|club|chrome|update|phoenix|absolute|contenders|certified|spectra|obsidian|hoops|upper|deck|skybox|ultra|base|insert|silver|gold|red|blue|green|purple|orange|pink|black|white|holo|refractor|rookie|rated|auto|autograph|patch|jersey|card|cards|lot|psa|bgs|sgc|cgc|mint|gem|and|the|downtown|kaboom|wave|ice|raw|graded|numbered|sp|rc');
+  var STARS = null;
+  function starsByLast() {
+    if (STARS) return STARS;
+    STARS = Object.create(null);
+    NAME_LISTS.forEach(function (l) { Object.keys(l[1]).forEach(function (n) {
+      var w = n.split(' '), last = w[w.length - 1]; if (w.length < 2 || last.length < 4 || NOT_A_NAME[last] === true) return;
+      (STARS[last] = STARS[last] || []).push({ name: n, league: l[0] });
+    }); });
+    return STARS;
+  }
+  function lastNameOnly(words, book) {
+    var by = starsByLast(), got = [], sure = true;
+    words.forEach(function (w, at) {
+      if (FIRST_ONLY[w] && typeof FIRST_ONLY[w] === 'string') { got.push({ league: FIRST_ONLY[w], name: w }); if (w === 'luka' || w === 'lamar') sure = false; return; }
+      var st = by[w]; if (!st) return;
+      if (!book.lastCount) { book.lastCount = new Map(); book.forEach(function (v, n) { if (v === 'm') return; var l = n.slice(n.lastIndexOf(' ') + 1); book.lastCount.set(l, (book.lastCount.get(l) || 0) + 1); }); }
+      var same = st.every(function (x) { return x.league === st[0].league; });
+      var before = at ? words[at - 1] : '';       // another first name in front of it may be another person
+      if (!same || (book.lastCount.get(w) || 0) > 6 || before.length > 2 && !/\d/.test(before) && CARD_WORDS[before] !== true && !by[before]) sure = false;
+      got.push({ league: st[0].league, name: st[0].name });
+    });
+    if (!got.length) return null;
+    if (got.some(function (g) { return g.league !== got[0].league; })) sure = false;
+    return { league: got[0].league, sure: sure, who: nameCase(got[0].name), why: sure ? '' : 'Going by the last name, most likely ' + nameCase(got[0].name) };
+  }
+  // a star's name with up to two letters wrong ("Patrik Mahommes")
+  function starMisspelt(words) {
+    var far = function (a, b) { var p = [], i, j; for (j = 0; j <= b.length; j++) p[j] = j; for (i = 1; i <= a.length; i++) { var d = p[0]; p[0] = i; for (j = 1; j <= b.length; j++) { var k = p[j]; p[j] = Math.min(p[j] + 1, p[j - 1] + 1, d + (a[i - 1] === b[j - 1] ? 0 : 1)); d = k; } } return p[b.length]; };
+    for (var i = 0; i < words.length - 1; i++) {
+      var two = words[i] + ' ' + words[i + 1]; if (two.length < 11 || /\d/.test(two)) continue;
+      for (var l = 0; l < NAME_LISTS.length; l++) { var ns = Object.keys(NAME_LISTS[l][1]); for (var n = 0; n < ns.length; n++) if (ns[n][0] === two[0] && Math.abs(ns[n].length - two.length) < 3 && ns[n].length > 10 && far(ns[n], two) < 3) return { name: ns[n], league: NAME_LISTS[l][0] }; }
+    }
+    return null;
+  }
   function nameCase(s) { return s.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
   // { league, sure, who, why }: league '' when nothing in the title says
   function sportOfTitle(title, book) {
@@ -1741,7 +1780,18 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     if (!t || !book) return none;
     var words = t.split(' '), w2 = [];
     words.forEach(function (w, i) { if (/^[a-z]$/.test(w) && i && /^[a-z]$/.test(words[i - 1])) w2[w2.length - 1] += w; else w2.push(w); });      // "A J Brown" is "AJ Brown"
-    var hits = playersIn(w2, book), who = hits.map(function (h) { return nameCase(h.name); }).join(', ');
+    var hits = playersIn(w2, book);
+    if (!hits.length && !known) {          // "Mahomes, Patrick" and "PatrickMahomes"
+      var turned = String(title).replace(/([A-Za-z'\u2019.-]{3,}),\s*([A-Za-z'\u2019.-]{2,})/, '$2 $1'), split = String(title).replace(/([a-z]{2})([A-Z][a-z]{2})/g, '$1 $2');
+      var again = [turned, split].filter(function (x) { return x !== String(title) && playersIn(plainWords(x).split(' '), book).length; })[0];
+      if (again) return sportOfTitle(again, book);
+    }
+    // a star known by a longer first name, when the short form belongs to someone in another league: Pat Mahomes the pitcher, Patrick Mahomes
+    if (!known && hits.length === 1 && hits[0].name.split(' ').length === 2) {
+      var hw = hits[0].name.split(' '), star = (starsByLast()[hw[1]] || []).filter(function (x) { return x.name !== hits[0].name && x.name.indexOf(hw[0]) === 0 && BOOK_LEAGUE[hits[0].is.charAt(0)] !== x.league; })[0];
+      if (star) return { league: star.league, sure: false, who: nameCase(star.name), why: 'Most likely ' + nameCase(star.name) };
+    }
+    var who = hits.map(function (h) { return nameCase(h.name); }).join(', ');
     // words that name a sport, and the short list of well-known names, come first
     // one person, two sports (Bo Jackson, Deion Sanders): a team on the card settles it; with none, a person checks it
     if (known && hits.length === 1 && !/\b(nfl|football|nba|basketball|hoops|mlb|baseball)\b/.test(t)) {
@@ -1752,6 +1802,10 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     }
     if (known && (/pokemon/.test(t) || MISC_WORDS.test(t) || /\b(nfl|football|nba|basketball|hoops|mlb|baseball)\b/.test(t) || topOf(hitsIn(words, NAME_LISTS)))) return { league: known, sure: true, who: who, why: '' };
     var team = topOf(hitsIn(words, TEAM_LISTS)), y = +(/\b(19[3-9]\d|20[0-4]\d)\b/.exec(t) || [])[1] || 0, bowman = /\bbowman\b/.test(t);
+    if (!hits.length) {
+      var ms = known && team ? null : starMisspelt(w2); if (ms && (!team || team === ms.league)) return { league: ms.league, sure: false, who: nameCase(ms.name), why: 'Closest player found: ' + nameCase(ms.name) };
+      var lone = team ? null : lastNameOnly(w2, book); if (lone && (!known || known === lone.league)) return lone;
+    }
     if (!hits.length && !team) {
       var near = nearPlayer(w2, book);
       if (near) { var nl = BOOK_LEAGUE[near.is.charAt(0)]; return { league: known || nl, sure: false, who: nameCase(near.name), why: 'Closest player found: ' + nameCase(near.name) }; }
@@ -1779,6 +1833,13 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     if (ls.length > 1 && team && votes[team]) pick = team;
     var clash = ls.length > 1 || !!(team && team !== pick);
     return { league: pick, sure: !clash && !shaky, who: who, why: clash ? 'The title points to two sports' : shaky ? (shared ? 'More than one player has this name' : 'Only found a minor league player') : '' };
+  }
+  // each title is looked up once, so a pick further down a long sheet stays quick
+  function lookedUp(title, book) {
+    if (!book) return sportOfTitle(title, book);
+    if (!book.seen || book.seen.size > 20000) book.seen = new Map();
+    var r = book.seen.get(title); if (!r) { r = sportOfTitle(title, book); book.seen.set(title, r); }
+    return r;
   }
   function bandOf(cents) {
     if (!(cents > 0)) return -1;
@@ -2836,7 +2897,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       var slab = qty === 1 && !!(cert || grader) ? { kind: 'graded' } : null;
       if (slab) { if (grader) slab.grader = grader; if (grade) slab.grade = grade; if (cert) slab.cert = cert; out.certs += cert ? 1 : 0; }
       // Y3: the person decides: what they picked for this row on the upload screen, then the sheet's own Sport column. The title is only the first guess.
-      var typed = tidy(col(r, 'sport'), 40), picked = (opt.sports && opt.sports[line]) || leagueOfSport(typed), found = picked ? { league: picked, sure: true, who: '', why: '' } : sportOfTitle(name, opt.players), league = found.league;
+      var typed = tidy(col(r, 'sport'), 40), picked = (opt.sports && opt.sports[line]) || leagueOfSport(typed), found = picked ? { league: picked, sure: true, who: '', why: '' } : lookedUp(name, opt.players), league = found.league;
       var sport = league ? (league === 'Misc' && !(opt.sports && opt.sports[line]) && /^(hockey|soccer)$/i.test(typed) ? typed.charAt(0).toUpperCase() + typed.slice(1).toLowerCase() : LEAGUE_SPORT[league]) : '';
       if (!league) out.noSport.push({ row: line, name: name });
       out.cards.push({ row: line, name: name, league: league, cents: price, graded: !!slab, qty: qty, sure: !!league && found.sure, who: found.who, why: found.why });
