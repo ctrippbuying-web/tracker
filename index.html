@@ -741,6 +741,11 @@ input.sl-cell:disabled { opacity: .6; }
   #sv-table .sl-price { width: 66px !important; }
 }
 
+/* Y5: a card whose sport is a guess to check */
+.up-chk:empty { display: none; }
+.up-chk { display: block; margin-top: 4px; }
+.up-chk .warnline { color: var(--warn); display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
 
 /* The website's sign-in pages. Nothing of the tracker shows behind them. */
 html.gated body > *:not(.gate) { visibility: hidden; }
@@ -1678,6 +1683,102 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       if (y && (+y[2] + 1) % 100 === +y[3] && /\b(panini|topps|prizm|optic|donruss|select|mosaic|fleer|skybox|upper deck|bowman|chronicles|revolution|court kings)\b/.test(t)) return 'NBA';
     }
     return '';
+  }
+  /* Y5 (owner 2026-12-31: "research the player name and fill it in for me"): the website carries a list of every NFL, NBA,
+     MLB and NHL player (site/players.txt, made by site/build-players.py). The name in the title is looked up in it. A name
+     two leagues share is settled by the year on the card, then by a team in the title. What is still a toss-up is filled
+     with the likelier sport and marked for a person to check, never passed off as certain. */
+  function readPlayers(text) {
+    var m = new Map(), at = '';
+    if (!/^[;#]/.test(String(text || ''))) return null;      // a web page, not the list
+    String(text || '').split('\n').forEach(function (l) {
+      if (!l || l.charAt(0) === ';') return;
+      if (l.charAt(0) === '#') { at = l.charAt(1); return; }
+      if (at !== '?') { m.set(l, at); return; }
+      var t = l.indexOf('\t'); if (t > 0) m.set(l.slice(0, t), l.slice(t + 1));
+    });
+    return m.size > 1000 ? m : null;       // anything shorter is an error page, not the list
+  }
+  var BOOK_LEAGUE = { F: 'NFL', B: 'NBA', M: 'MLB', m: 'MLB', H: 'Misc' };
+  function playersIn(words, book) {        // every listed name in the title; a longer name wins over a shorter one inside it
+    var out = [];
+    for (var i = 0; i < words.length - 1; i++) for (var k = Math.min(4, words.length - i); k >= 2; k--) {
+      var s = words.slice(i, i + k).join(' '), v = book.get(s);
+      if (v) { out.push({ name: s, is: v }); i += k - 1; break; }
+    }
+    return out;
+  }
+  // no exact match: the same last name with a first name that starts alike (Nicolas, Nic), or one letter off in either name.
+  // Only ever a suggestion to check.
+  function oneOff(a, b) {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    var i = 0, x = a.length, y = b.length;
+    while (i < x && i < y && a[i] === b[i]) i++;
+    while (x > i && y > i && a[x - 1] === b[y - 1]) { x--; y--; }
+    return x - i <= 1 && y - i <= 1;
+  }
+  function nearPlayer(words, book) {
+    if (!book.byLast) {
+      book.byLast = new Map(); book.byFirst = new Map();
+      book.forEach(function (v, n) {
+        var w = n.split(' '); if (w.length !== 2 || v === 'm') return;
+        [[book.byLast, w[1]], [book.byFirst, w[0]]].forEach(function (p) { var l = p[0].get(p[1]); if (l) l.push(n); else p[0].set(p[1], [n]); });
+      });
+    }
+    for (var i = 0; i < words.length - 1; i++) {
+      var f = words[i], l = words[i + 1]; if (f.length < 3 || l.length < 4 || /\d/.test(f + l)) continue;
+      var near = (book.byLast.get(l) || []).filter(function (n) { var g = n.split(' ')[0]; return g.slice(0, 3) === f.slice(0, 3) && (g.indexOf(f) === 0 || f.indexOf(g) === 0) || g.length > 3 && f.length > 3 && oneOff(g, f); });
+      if (!near.length && l.length > 4) near = (book.byFirst.get(f) || []).filter(function (n) { return oneOff(n.split(' ')[1], l); });
+      if (near.length) return { name: near[0], is: book.get(near[0]) };
+    }
+    return null;
+  }
+  function nameCase(s) { return s.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
+  // { league, sure, who, why }: league '' when nothing in the title says
+  function sportOfTitle(title, book) {
+    var t = plainWords(title), known = leagueOfTitle(title), none = { league: known, sure: !!known, who: '', why: '' };
+    if (!t || !book) return none;
+    var words = t.split(' '), w2 = [];
+    words.forEach(function (w, i) { if (/^[a-z]$/.test(w) && i && /^[a-z]$/.test(words[i - 1])) w2[w2.length - 1] += w; else w2.push(w); });      // "A J Brown" is "AJ Brown"
+    var hits = playersIn(w2, book), who = hits.map(function (h) { return nameCase(h.name); }).join(', ');
+    // words that name a sport, and the short list of well-known names, come first
+    // one person, two sports (Bo Jackson, Deion Sanders): a team on the card settles it; with none, a person checks it
+    if (known && hits.length === 1 && !/\b(nfl|football|nba|basketball|hoops|mlb|baseball)\b/.test(t)) {
+      var ty = +(/\b(19[3-9]\d|20[0-4]\d)\b/.exec(t) || [])[1] || 0, tt = topOf(hitsIn(words, TEAM_LISTS));
+      var both = hits[0].is.split(' ').map(function (x) { return /^([FBM])(\d+)-(\d+)$/.exec(x); }).filter(Boolean);
+      if (both.length > 1 && tt && both.some(function (r) { return BOOK_LEAGUE[r[1]] === tt; })) return { league: tt, sure: true, who: who, why: '' };
+      if (both.filter(function (r) { return ty && ty >= +r[2] - 1 && ty <= +r[3] + 1; }).length > 1) return { league: known, sure: false, who: who, why: who + ' is listed in more than one sport' };
+    }
+    if (known && (/pokemon/.test(t) || MISC_WORDS.test(t) || /\b(nfl|football|nba|basketball|hoops|mlb|baseball)\b/.test(t) || topOf(hitsIn(words, NAME_LISTS)))) return { league: known, sure: true, who: who, why: '' };
+    var team = topOf(hitsIn(words, TEAM_LISTS)), y = +(/\b(19[3-9]\d|20[0-4]\d)\b/.exec(t) || [])[1] || 0, bowman = /\bbowman\b/.test(t);
+    if (!hits.length && !team) {
+      var near = nearPlayer(w2, book);
+      if (near) { var nl = BOOK_LEAGUE[near.is.charAt(0)]; return { league: known || nl, sure: false, who: nameCase(near.name), why: 'Closest player found: ' + nameCase(near.name) }; }
+    }
+    if (!hits.length) return known ? { league: known, sure: !!team, who: '', why: team ? '' : 'No player found' } : none;
+    var votes = {}, shaky = false, shared = false;
+    hits.forEach(function (h) {
+      var c = h.is.split(' ').map(function (x) { var r = /^(\w)(\d+)-(\d+)$/.exec(x); return r ? { k: r[1], a: +r[2], b: +r[3] } : { k: x, a: 0, b: 9999 }; });
+      if (c.length === 1) { if (c[0].k === 'm' && !bowman && !/\b(topps|leaf|panini|heritage|prospects?)\b/.test(t)) shaky = true; }
+      else {
+        shared = true;
+        var byTeam = c.filter(function (x) { return BOOK_LEAGUE[x.k] === team; }), inYear = y ? c.filter(function (x) { return y >= x.a - 1 && y <= x.b + 1; }) : c;
+        if (byTeam.length) c = byTeam;
+        else {
+          if (inYear.length) c = inYear;
+          var big = c.filter(function (x) { return x.k !== 'm'; });
+          if (big.length && !bowman) c = big;
+          if (c.length > 1 || !inYear.length || !y) shaky = true;
+          c.sort(function (p, q) { return (bowman ? (BOOK_LEAGUE[q.k] === 'MLB') - (BOOK_LEAGUE[p.k] === 'MLB') : 0) || (p.k === 'H') - (q.k === 'H') || (q.b - q.a) - (p.b - p.a); });
+        }
+      }
+      var l = BOOK_LEAGUE[c[0].k]; votes[l] = (votes[l] || 0) + 1;
+    });
+    var ls = Object.keys(votes).sort(function (p, q) { return votes[q] - votes[p]; }), pick = ls[0];
+    if (ls.length > 1 && team && votes[team]) pick = team;
+    var clash = ls.length > 1 || !!(team && team !== pick);
+    return { league: pick, sure: !clash && !shaky, who: who, why: clash ? 'The title points to two sports' : shaky ? (shared ? 'More than one player has this name' : 'Only found a minor league player') : '' };
   }
   function bandOf(cents) {
     if (!(cents > 0)) return -1;
@@ -2735,10 +2836,10 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       var slab = qty === 1 && !!(cert || grader) ? { kind: 'graded' } : null;
       if (slab) { if (grader) slab.grader = grader; if (grade) slab.grade = grade; if (cert) slab.cert = cert; out.certs += cert ? 1 : 0; }
       // Y3: the person decides: what they picked for this row on the upload screen, then the sheet's own Sport column. The title is only the first guess.
-      var typed = tidy(col(r, 'sport'), 40), league = (opt.sports && opt.sports[line]) || leagueOfSport(typed) || leagueOfTitle(name);
+      var typed = tidy(col(r, 'sport'), 40), picked = (opt.sports && opt.sports[line]) || leagueOfSport(typed), found = picked ? { league: picked, sure: true, who: '', why: '' } : sportOfTitle(name, opt.players), league = found.league;
       var sport = league ? (league === 'Misc' && !(opt.sports && opt.sports[line]) && /^(hockey|soccer)$/i.test(typed) ? typed.charAt(0).toUpperCase() + typed.slice(1).toLowerCase() : LEAGUE_SPORT[league]) : '';
       if (!league) out.noSport.push({ row: line, name: name });
-      out.cards.push({ row: line, name: name, league: league, cents: price, graded: !!slab, qty: qty });
+      out.cards.push({ row: line, name: name, league: league, cents: price, graded: !!slab, qty: qty, sure: !!league && found.sure, who: found.who, why: found.why });
       var make = function (id, cents, extra) {
         var it = Object.assign({ id: id, kind: 'raw', name: name, priceCents: cents, status: stock ? 'stock' : 'ordered' }, slab || {}, extra || {});
         if (sport) it.sport = sport;
@@ -2983,7 +3084,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
     pad7: pad7, parseNumber: parseNumber, issueNumbers: issueNumbers,
     code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128, dataMatrix: dataMatrix, dmCodewords: dmCodewords,
-    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
+    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
     KIND_LABEL: KIND_LABEL, STATUS_LABEL: STATUS_LABEL, itemTitle: itemTitle,
     LAYOUTS: LAYOUTS, labelsPdf: labelsPdf, ascii: ascii, fit: fit, wrap2: wrap2, wrapLines: wrapLines, textWidth: textWidth,
     scanKey: scanKey, trackingKey: trackingKey, trackingMatches: trackingMatches, looksLikeTracking: looksLikeTracking,
@@ -6790,10 +6891,21 @@ VIEWS.upload = {
     el.ondragover = function (e) { if ($('#up-drop') && e.dataTransfer) { e.preventDefault(); $('#up-drop').classList.add('over'); } };
     el.ondragleave = function () { var d = $('#up-drop'); if (d) d.classList.remove('over'); };
     el.ondrop = function (e) { var d = $('#up-drop'); if (!d || !e.dataTransfer) return; e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files && e.dataTransfer.files[0]) self.take(e.dataTransfer.files[0]); };
+    this.askPlayers();
     if (this.st && !this.done && !this.busy) this.work();      // what is on file may have changed while this screen was closed
     this.draw(1);
   },
   update: function () { if (!$('#up-1') || this.busy || this.done || !this.st) return; this.work(); this.draw(3); },
+  /* Y5: the website's list of players, fetched once when this screen first opens. Without it the title words still give a guess. */
+  players: null, asked: null,
+  askPlayers: function () {
+    var self = this;
+    if (self.asked || !window.__SITE__) return;
+    self.asked = fetch('players.txt').then(function (r) { return r.ok ? r.text() : ''; }).then(C.readPlayers).catch(function () { return null; }).then(function (m) {
+      self.players = m; if (!m) self.asked = null;      // asked again the next time the screen opens
+      if (self.st && !self.done && !self.busy && $('#up-1')) { self.work(); self.drawSports(); self.draw(3); }
+    });
+  },
   take: function (file) {
     var self = this;
     if (!needWrite()) return;
@@ -6817,7 +6929,7 @@ VIEWS.upload = {
     var st = this.st; if (!st) { this.built = this.plan = null; return; }
     var c = cfg(), tab = st.sheets[st.at], label = st.name + (tab.name && st.sheets.length > 1 ? ', tab ' + tab.name : '');
     this.built = C.sheetRecords(tab.rows, st.map, { header: st.header, priceIs: st.priceIs, qtyAs: st.qtyAs, source: st.source, channel: c.srcPerson.indexOf(st.source) >= 0 ? 'person' : 'online',
-      date: st.date, inHand: st.inHand, sports: st.sports, today: C.today(), name: label, floor: S.plan ? S.plan.floor : 0 });
+      date: st.date, inHand: st.inHand, sports: st.sports, players: this.players, today: C.today(), name: label, floor: S.plan ? S.plan.floor : 0 });
     this.plan = C.planImport(this.built.records, S.purchases);
     this.plan.issue = st.inHand;
   },
@@ -6891,21 +7003,26 @@ VIEWS.upload = {
     var cards = b ? b.cards : [], ns = b ? b.noSport.length : 0, max = 200 * (this.more + 1);
     box.hidden = !cards.length || !!this.done;
     if (!cards.length) return;
-    var order = cards.filter(function (c) { return !c.league; }).concat(cards.filter(function (c) { return c.league; }));
+    var order = cards.filter(function (c) { return !c.league; }).concat(cards.filter(function (c) { return c.league && !c.sure; }), cards.filter(function (c) { return c.league && c.sure; }));
     box.innerHTML = html`<div class="ph"><h2>3. Set the sport</h2><span class="muted small" id="up-sleft"></span></div>
-      <div class="pb"><p class="small muted" style="margin-bottom:10px">The tracker makes a first guess from the title. Go down the list and change any that are wrong.</p>
+      <div class="pb"><p class="small muted" style="margin-bottom:10px">${this.players ? 'The site looked up each player and filled in the sport. Cards it is not sure about are at the top: pick the sport, or press Right if it is already right.' : 'The tracker makes a first guess from the title. Go down the list and change any that are wrong.'}</p>
       ${ns > 1 ? html`<div class="row" style="margin-bottom:10px"><span>Set every blank one to</span>${this.sportPick('all', '', 'Sport for every blank card')}</div>` : ''}
       <div class="scroll-x" style="max-height:460px;overflow:auto"><table class="tbl" id="up-sports"><thead><tr><th class="num" style="width:56px">Row</th><th style="min-width:200px">Card</th><th class="num">Price</th><th style="width:130px">Sport</th><th style="width:70px">Group</th></tr></thead>
-      <tbody>${order.slice(0, max).map(function (c) { return html`<tr data-row="${c.row}"><td class="num">${c.row}</td><td>${c.name}</td><td class="num">${money(c.cents)}</td><td>${VIEWS.upload.sportPick(c.row, c.league, 'Sport for row ' + c.row)}</td><td><b class="up-g">${VIEWS.upload.groupOfRow(c)}</b></td></tr>`; })}</tbody></table></div>
+      <tbody>${order.slice(0, max).map(function (c) { return html`<tr data-row="${c.row}"><td class="num">${c.row}</td><td>${c.name}<span class="up-chk">${VIEWS.upload.checkOf(c)}</span></td><td class="num">${money(c.cents)}</td><td>${VIEWS.upload.sportPick(c.row, c.league, 'Sport for row ' + c.row)}</td><td><b class="up-g">${VIEWS.upload.groupOfRow(c)}</b></td></tr>`; })}</tbody></table></div>
       ${order.length > max ? html`<div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-act="up-more">Show more</button><span class="small muted">Showing ${max.toLocaleString('en-US')} of ${order.length.toLocaleString('en-US')}. The rest keep the tracker's guess.</span></div>` : ''}</div>`.s;
     this.left();
   },
   sportPick: function (key, cur, label) { return html`<select data-up="sport-${key}" aria-label="${label}" style="width:auto">${cur ? '' : opt('', 'Pick one', '')}${C.LEAGUES.map(function (l) { return opt(l, l, cur); })}</select>`; },
+  checkOf: function (c) { return c.league && !c.sure ? html`<span class="warnline small">Check this one. ${c.why}. <button type="button" class="btn sm" data-act="up-right" data-row="${c.row}">Right</button></span>` : ''; },
   groupOfRow: function (c) { var st = this.st, cents = c.qty > 1 && st.qtyAs === 'lot' ? (st.priceIs === 'row' ? c.cents : c.cents * c.qty) : c.qty > 1 && st.priceIs === 'row' ? Math.floor(c.cents / c.qty) : c.cents; return C.groupCode(C.groupNo({ graded: c.graded, league: c.league, cents: cents })); },
-  left: function () { var n = this.built.noSport.length, e = $('#up-sleft'); if (e) e.textContent = n ? n.toLocaleString('en-US') + ' still blank' : 'Every card has a sport'; },
+  left: function () {
+    var n = this.built.noSport.length, k = this.built.cards.filter(function (c) { return c.league && !c.sure; }).length, e = $('#up-sleft'), t = [];
+    if (n) t.push(n.toLocaleString('en-US') + ' still blank'); if (k) t.push(k.toLocaleString('en-US') + ' to check');
+    if (e) e.textContent = t.length ? t.join(', ') : 'Every card has a sport';
+  },
   markSport: function (sel) {
     var tr = sel.closest('tr'), row = tr && +tr.getAttribute('data-row'), c = this.built.cards.filter(function (x) { return x.row === row; })[0];
-    if (c) $('.up-g', tr).textContent = this.groupOfRow(c);
+    if (c) { $('.up-g', tr).textContent = this.groupOfRow(c); $('.up-chk', tr).innerHTML = ''; }
     if (sel.options[0] && !sel.options[0].value) sel.remove(0);
     this.left();
   },
@@ -6920,6 +7037,10 @@ VIEWS.upload = {
 };
 ACT['up-blank'] = function () { Store.saveFile('Buy sheet - blank.xlsx', Uint8Array.from(atob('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gn3L2Hfb/WF2//nu5+3ewN8x/HZ/8247e9jcvDfsG2Z/etjtDwb7M2P/vX+/3edv8PdHPkj7zbtfbu4/5g/4ryNv9fb21nJ/Ye7N5rCd/bz7/PFTeJ/P9rsvr/8R1N9+r7+tz08rz0972s/pd+Trr7Tf/8r3jhke314f39LHt/Txjhke318f39PH9/Txjhkev3x9/DJ9/DJ9vGOGx69eH79KH79KH++Y4fHnr48/Tx9/nj7eMcPj16+PX6ePX6ePd8zw+IvXx1+kj79IH++Y4fFl8fr8pz8UkoCXX3IJlhojyhRR8oiSRzhqjJjqW/L+lrzAlhojpgqXvMMlL7GlxoipxiXvccmLbKkxYqpyybtc8jJbaoyY6lzyPpe80JYaI6ZKl7zTJS+1pcaIqdYl73XJi22pMWKqdsm7XfJyW2r8U21qd83bXfN2W2qMmNpd83bXvN2WGiPkD2f40xn+eD7a7jq1u+btrnm7LTVGTO2uebtr3m5LjRFTu2ve7pq321JjxNTumre75u221Bgxtbvm7a55uy01Rkztrnm7a95uS40RU7tr3u6at9tS418qp3a3vN0tb7elxoip3S1vd8vbbakxYmp3y9vd8nZbaoyQv37D37/hL+BH292mdre83S1vt6XGiKndLW93y9ttqTFianfL293ydltqjJja3fJ2t7zdlhojpna3vN0tb7elxoip3S1vd8vbbanx33RTu3ve7p6321JjxNTunre75+221Bgxtbvn7e55uy01Rkzt7nm7e95uS40R8g9s+Bc2/BP7aLv71O6et7vn7bbUGDG1u+ft7nm7LTVGTO3uebt73m5LjRFTu3ve7p6321JjxNTunre75+221Pgplandy7zdy7zdlhojpnYv83Yv83ZbaoyY2r3M273M222pMWJq9zJv9zJvt6XGiKndy7zdy7zdlhoj5FNo8Dk0+CTa0XYvp3Yv83Yv83ZbaoyY2r3M273M222pMWJq9zJv9zJvt6XGiKndy7zdy7zdlho/ozm1e5W3e5W321JjxNTuVd7uVd5uS40RU7tXebtXebstNUZM7V7l7V7l7bbUGDG1e5W3e5W321JjxNTuVd7uVd5uS40R8kly+Cw5fJr8aLtXU7tXebtXebstNUZM7V7l7V7l7bbUGDG1e5W3e5W321LjFxSmdp/n7T7P222pMWJq93ne7vO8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'), function (c) { return c.charCodeAt(0); })).then(function (ok) { if (ok) toast('Blank sheet saved.'); }, function (e) { toast(Store.explain(e), { bad: true }); }); };
 ACT['up-more'] = function () { var v = VIEWS.upload; v.more++; v.drawSports(); };
+ACT['up-right'] = function (el) {
+  var v = VIEWS.upload, row = el.getAttribute('data-row'), sel = $('[data-up="sport-' + row + '"]'); if (!sel || !sel.value) return;
+  v.st.sports[row] = sel.value; v.work(); v.draw(3); v.markSport(sel); sel.focus();
+};
 ACT['up-pick'] = function () { var f = $('#up-file'); if (f) f.click(); };
 ACT['up-reset'] = function () { var v = VIEWS.upload; v.st = v.built = v.plan = v.done = null; v.err = ''; v.busy = false; v.draw(1); };
 ACT['up-paste'] = function () {
