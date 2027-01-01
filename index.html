@@ -746,6 +746,9 @@ input.sl-cell:disabled { opacity: .6; }
 .up-chk { display: block; margin-top: 4px; }
 .up-chk .warnline { color: var(--warn); display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+/* Y6: how the PSA lookup is going */
+.up-psa { color: var(--warn); margin-bottom: 10px; }
+
 
 /* The website's sign-in pages. Nothing of the tracker shows behind them. */
 html.gated body > *:not(.gate) { visibility: hidden; }
@@ -875,8 +878,9 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
 
   /* ---- small helpers ---- */
   function err(code, message) { var e = new Error(message || code); e.code = code; return e; }
-  async function callPeople(body) {
-    var r = await sb.functions.invoke('people', { body: body });
+  function callPeople(body) { return callFn('people', body); }
+  async function callFn(name, body) {
+    var r = await sb.functions.invoke(name, { body: body });
     if (!r.error) return r.data;
     var code = 'unavailable';
     try { var res = r.error.context; if (res && typeof res.json === 'function') { var j = await res.json(); if (j && j.error) code = String(j.error); } } catch (e) { /* no answer to read: unavailable */ }
@@ -1126,6 +1130,8 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
        does it: it asks the database whether the caller is a master before it uses the project's secret key, which
        is kept on Supabase's side and is never in this page. No email is sent; the login works at once. */
     addPerson: function (p) { return callPeople({ action: 'create', name: p.name, email: toEmail(p.email), password: p.password, role: p.role }); },
+    /* Y6: what PSA says about up to five cert numbers. The project's "cert" function asks PSA; the PSA key is kept on Supabase's side. */
+    lookupCerts: function (certs) { return callFn('cert', { certs: certs }).then(function (d) { return (d && d.cards) || {}; }); },
     loginNames: !!LOGIN_DOMAIN, isLoginName: isLoginName, loginOf: loginOf,
     setPassword: function (id, password) { return callPeople({ action: 'password', id: id, password: password }); },
     /* The time clock (rules T1 to T6). The database stamps the times and adds up the counts; the page only asks.
@@ -1840,6 +1846,23 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     if (!book.seen || book.seen.size > 20000) book.seen = new Map();
     var r = book.seen.get(title); if (!r) { r = sportOfTitle(title, book); book.seen.set(title, r); }
     return r;
+  }
+  /* Y6 (owner 2026-12-31: "if there is just a cert use psacard.com and search the cert"): what PSA says about a cert,
+     as a title in the way the rest are written, the grade, and the sport from PSA's own category. */
+  function psaWords(s) {
+    return String(s || '').replace(/[^\s\/\-]+/g, function (w) {
+      if (/\d/.test(w) || /^(RC|SP|SSP|FOTL|NFL|NBA|MLB|NHL|WNBA|UEFA|FIFA|UFC|WWE|USA|II|III|IV|TCG|EX|GX|VMAX|AJ|CJ|JJ|TJ|DJ|PJ|RJ|KJ|BJ|OJ|AD|LT)$/.test(w) || /^([A-Z]\.)+$/.test(w) || (/^[B-DF-HJ-NP-TV-Z]{2,3}$/.test(w) && !/^(JR|SR|ST|MR|DR|MT)$/.test(w))) return w;
+      if (/[a-z]/.test(w) && !/^Mc[A-Z]+$/.test(w)) return w;
+      w = w.toLowerCase().replace(/(^|['\u2019.&(])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); }).replace(/(['\u2019])S\b/g, '$1s');
+      return w.replace(/^Mc([a-z])/, function (m, a) { return 'Mc' + a.toUpperCase(); });
+    }).replace(/\s+/g, ' ').trim();
+  }
+  function psaCard(c) {
+    if (!c || c.error || !(c.subject || c.brand)) return null;
+    var title = tidy([c.year, psaWords(c.brand), psaWords(c.subject), c.number ? '#' + String(c.number).replace(/^#/, '') : '', psaWords(c.variety)].filter(Boolean).join(' '), 200);
+    var cat = String(c.category || ''), g = /(?:^|\s)(10|[1-9](?:\.5)?)(?:\s|$)/.exec(String(c.grade || ''));
+    var league = !cat ? '' : /\bWNBA\b/i.test(c.brand) ? 'Misc' : /^football\b/i.test(cat) ? 'NFL' : /^basketball\b/i.test(cat) ? 'NBA' : /^baseball\b/i.test(cat) ? 'MLB' : 'Misc';
+    return { title: title, league: league, grade: g ? g[1] : /auth/i.test(c.grade || '') ? 'Auth' : '' };
   }
   function bandOf(cents) {
     if (!(cents > 0)) return -1;
@@ -2850,14 +2873,15 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   function sheetRecords(rows, map, opt) {
     opt = opt || {}; map = map || {};
     var col = function (r, f) { var i = map[f]; return typeof i === 'number' && i >= 0 ? (r[i] || '') : ''; };
-    var out = { records: [], rows: 0, items: 0, orders: 0, paidCents: 0, skipped: [], noPrice: 0, badDates: 0, kept: 0, certs: 0, groups: {}, noSport: [], cards: [] };
+    var out = { records: [], rows: 0, items: 0, orders: 0, paidCents: 0, skipped: [], noPrice: 0, badDates: 0, kept: 0, certs: 0, groups: {}, noSport: [], cards: [], askCerts: [] };
     var source = tidy(opt.source, 60) || 'eBay', fallback = ISO_DAY.test(opt.date || '') ? opt.date : today();
     var groups = {}, order = [];
     (rows || []).slice(opt.header ? 1 : 0).forEach(function (r, i) {
       var line = r.n || i + 1 + (opt.header ? 1 : 0), skip = function (why) { out.skipped.push({ row: line, why: why }); };
-      var name = tidy(col(r, 'name'), 200);
+      var name = tidy(col(r, 'name'), 200), bare = /^(?:psa\s*)?(?:cert(?:ificate)?\s*)?#?\s*(\d{7,10})$/i.exec(name), certAlone = '';
+      if (bare && !tidy(col(r, 'cert'), 40)) { certAlone = bare[1]; name = ''; }      // a cert number typed in the title column
       if (!name) {      // U8: a graded card can come in on its cert number alone; the cert stands in for the title until someone types one
-        var only = tidy(col(r, 'cert'), 40).replace(/\.0+$/, '').replace(/[^A-Za-z0-9]/g, '');
+        var only = certAlone || tidy(col(r, 'cert'), 40).replace(/\.0+$/, '').replace(/[^A-Za-z0-9]/g, '');
         if (only.replace(/\D/g, '').length >= 7 && only.length <= 14) name = tidy([tidy(col(r, 'grader'), 20).toUpperCase() || 'Graded card,', tidy(col(r, 'grade'), 12).replace(/\.0$/, ''), 'cert ' + only].filter(Boolean).join(' '), 200);
       }
       if (!name) {      // a row with a price or an order number but no name is a mistake worth showing; a row of stray marks is not
@@ -2890,20 +2914,27 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
       if (tax > 0) g.tax += tax;
       var link = col(r, 'link'), note = tidy(col(r, 'note'), 200), stock = !!opt.inHand;
       // U7: a cert number makes the card a graded one. It comes from its own column, or from the title when it is written there.
-      var inName = slabOfName(name), certCell = tidy(col(r, 'cert'), 40).replace(/\.0+$/, '').replace(/^(cert(ificate|ification)?\.?\s*)?[#:]?\s*/i, '');
+      var inName = slabOfName(name), certCell = (certAlone || tidy(col(r, 'cert'), 40)).replace(/\.0+$/, '').replace(/^(cert(ificate|ification)?\.?\s*)?[#:]?\s*/i, '');
       var cert = /^[A-Za-z0-9][A-Za-z0-9 \-]{3,23}$/.test(certCell) && certCell.replace(/\D/g, '').length >= 5 ? certCell.replace(/\s+/g, '') : inName.cert;      // "none" or "yes" in the column is not a cert
       var grader = tidy(col(r, 'grader'), 20).toUpperCase() || (cert ? inName.grader : ''), grade = tidy(col(r, 'grade'), 12).replace(/\.0$/, '') || (cert && !tidy(col(r, 'grader'), 20) ? inName.grade : '');
       if (/^(RAW|NONE|N\/?A|NO|UNGRADED|-)$/.test(grader)) { grader = ''; grade = ''; }
+      // Y6: PSA's answer fills in a missing title and grade. The row keeps the key it had without the answer, so the same sheet still adds nothing twice.
+      var nameless = /(^|\s)cert [A-Za-z0-9]+$/.test(name) && !tidy(col(r, 'name'), 200) || !!certAlone, keyName = name, asPsa = /^\d{7,10}$/.test(cert) && (!grader || /^PSA/.test(grader));
+      var said = asPsa && opt.psa ? opt.psa[cert] : null, psa = said ? psaCard(said) : null;
+      if (psa && nameless) { name = psa.title; nameless = false; }
+      if (psa && qty === 1) { grader = grader || 'PSA'; grade = grade || psa.grade; }
       var slab = qty === 1 && !!(cert || grader) ? { kind: 'graded' } : null;
       if (slab) { if (grader) slab.grader = grader; if (grade) slab.grade = grade; if (cert) slab.cert = cert; out.certs += cert ? 1 : 0; }
       // Y3: the person decides: what they picked for this row on the upload screen, then the sheet's own Sport column. The title is only the first guess.
-      var typed = tidy(col(r, 'sport'), 40), picked = (opt.sports && opt.sports[line]) || leagueOfSport(typed), found = picked ? { league: picked, sure: true, who: '', why: '' } : lookedUp(name, opt.players), league = found.league;
+      var typed = tidy(col(r, 'sport'), 40), picked = (opt.sports && opt.sports[line]) || leagueOfSport(typed), found = picked ? { league: picked, sure: true, who: '', why: '' } : psa && psa.league ? { league: psa.league, sure: true, who: '', why: '' } : lookedUp(name, opt.players), league = found.league;
       var sport = league ? (league === 'Misc' && !(opt.sports && opt.sports[line]) && /^(hockey|soccer)$/i.test(typed) ? typed.charAt(0).toUpperCase() + typed.slice(1).toLowerCase() : LEAGUE_SPORT[league]) : '';
       if (!league) out.noSport.push({ row: line, name: name });
-      out.cards.push({ row: line, name: name, league: league, cents: price, graded: !!slab, qty: qty, sure: !!league && found.sure, who: found.who, why: found.why });
+      out.cards.push({ row: line, name: name, league: league, cents: price, graded: !!slab, qty: qty, sure: !!league && found.sure, who: found.who, why: found.why, cert: asPsa ? cert : '', psa: said ? said.error || 'ok' : '' });
+      if (asPsa && !said && qty === 1 && (nameless || !league || !found.sure) && out.askCerts.indexOf(cert) < 0) out.askCerts.push(cert);
       var make = function (id, cents, extra) {
         var it = Object.assign({ id: id, kind: 'raw', name: name, priceCents: cents, status: stock ? 'stock' : 'ordered' }, slab || {}, extra || {});
         if (sport) it.sport = sport;
+        if (keyName !== name) it.keyName = keyName;
         var gn = groupNo({ graded: it.kind === 'graded', league: league, cents: cents }); out.groups[gn] = (out.groups[gn] || 0) + 1;
         if (stock) it.arrived = opt.today || today();
         if (note) it.note = note;
@@ -2922,7 +2953,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     order.forEach(function (g) {
       for (var part = 0; part * MAX_ITEMS < g.items.length; part++) {
         var chunk = g.items.slice(part * MAX_ITEMS, (part + 1) * MAX_ITEMS), items = {}, sig = g.seller + '|' + g.date + '|' + g.ref, paid = 0;
-        chunk.forEach(function (it) { sig += '|' + it.name + '|' + it.priceCents; paid += it.priceCents; });
+        chunk.forEach(function (it) { sig += '|' + (it.keyName || it.name) + '|' + it.priceCents; paid += it.priceCents; });
         var ship = part ? 0 : g.ship, tax = part ? 0 : g.tax;
         var key = g.ref ? src + ':' + g.ref + (part ? ' part ' + (part + 1) : '') : 'sheet:' + hash36(sig) + hash36(sig, 40389);
         var digits = g.ref.replace(/\D/g, '');
@@ -3145,7 +3176,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
     pad7: pad7, parseNumber: parseNumber, issueNumbers: issueNumbers,
     code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128, dataMatrix: dataMatrix, dmCodewords: dmCodewords,
-    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
+    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, psaCard: psaCard, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
     KIND_LABEL: KIND_LABEL, STATUS_LABEL: STATUS_LABEL, itemTitle: itemTitle,
     LAYOUTS: LAYOUTS, labelsPdf: labelsPdf, ascii: ascii, fit: fit, wrap2: wrap2, wrapLines: wrapLines, textWidth: textWidth,
     scanKey: scanKey, trackingKey: trackingKey, trackingMatches: trackingMatches, looksLikeTracking: looksLikeTracking,
@@ -6967,10 +6998,36 @@ VIEWS.upload = {
       if (self.st && !self.done && !self.busy && $('#up-1')) { self.work(); self.drawSports(); self.draw(3); }
     });
   },
+  /* Y6: cards that came with only a cert, or whose sport is still open, are looked up at PSA five at a time. Answers are
+     kept while the page is open, so changing a column does not use up PSA's daily allowance again. */
+  psa: Object.create(null), psaBusy: false, psaStop: '', psaDone: 0, psaAll: 0,
+  askPsa: function () {
+    var self = this, site = window.__site, st = self.st;
+    if (!site || !site.lookupCerts || self.psaBusy || self.psaStop || self.done || !self.built || !self.built.askCerts.length || (!self.players && self.asked)) return;
+    var list = self.built.askCerts.slice(); self.psaBusy = true; self.psaDone = 0; self.psaAll = list.length;
+    (async function () {
+      for (var i = 0; i < list.length && self.st === st && !self.psaStop; i += 5) {
+        var part = list.slice(i, i + 5), got = {};
+        try { got = await site.lookupCerts(part); }
+        catch (e) { self.psaStop = e && e.code === 'no_token' ? 'off' : 'down'; break; }
+        part.forEach(function (c) { var g = got[c]; if (!g) return; if (/^(limit|refused|unavailable)$/.test(g.error)) self.psaStop = g.error === 'unavailable' ? 'down' : g.error; else self.psa[c] = g; });
+        self.psaDone += part.length; self.psaLine();
+      }
+      self.psaBusy = false;
+      if (self.st && !self.done && !self.busy && $('#up-1')) { self.work(); self.drawSports(); self.draw(3); }
+    })();
+  },
+  psaNote: function () {
+    var left = this.built ? this.built.askCerts.length : 0;
+    if (this.psaBusy) return 'Looking up ' + plural(this.psaAll, 'cert') + ' at PSA. ' + this.psaDone + ' done.';
+    if (!this.psaStop || !left) return '';
+    return { off: 'The PSA lookup is not switched on yet. ', limit: 'PSA\u2019s lookups for today are used up. ', refused: 'PSA did not accept the key. Ask the owner to renew it. ', down: 'PSA could not be reached. ' }[this.psaStop] + plural(left, 'card') + ' with a cert ' + (left === 1 ? 'was' : 'were') + ' not looked up: pick the sport below, or upload the sheet again later.';
+  },
+  psaLine: function () { var e = $('#up-psa'), t = this.psaNote(); if (e) { e.hidden = !t; e.textContent = t; } },
   take: function (file) {
     var self = this;
     if (!needWrite()) return;
-    self.err = ''; self.done = null;
+    self.err = ''; self.done = null; self.psaStop = '';
     readSheetFile(file).then(function (got) { self.start(got); }).catch(function (e) { self.st = null; self.err = e && e.userMsg ? e.userMsg : 'That file could not be read.'; self.draw(1); });
   },
   start: function (got) {
@@ -6990,9 +7047,10 @@ VIEWS.upload = {
     var st = this.st; if (!st) { this.built = this.plan = null; return; }
     var c = cfg(), tab = st.sheets[st.at], label = st.name + (tab.name && st.sheets.length > 1 ? ', tab ' + tab.name : '');
     this.built = C.sheetRecords(tab.rows, st.map, { header: st.header, priceIs: st.priceIs, qtyAs: st.qtyAs, source: st.source, channel: c.srcPerson.indexOf(st.source) >= 0 ? 'person' : 'online',
-      date: st.date, inHand: st.inHand, sports: st.sports, players: this.players, today: C.today(), name: label, floor: S.plan ? S.plan.floor : 0 });
+      date: st.date, inHand: st.inHand, sports: st.sports, players: this.players, psa: this.psa, today: C.today(), name: label, floor: S.plan ? S.plan.floor : 0 });
     this.plan = C.planImport(this.built.records, S.purchases);
     this.plan.issue = st.inHand;
+    this.askPsa();
   },
   draw: function (from) {
     if (!$('#up-1')) return;
@@ -7054,7 +7112,7 @@ VIEWS.upload = {
       </ul>
       ${b.skipped.length ? html`<div class="note" style="margin-top:10px"><div><b>${plural(b.skipped.length, 'row')} will be left out.</b>${few(b.skipped, function (x) { return html`<div class="small">Row ${x.row}: ${x.why}</div>`; })}</div></div>` : ''}
       ${p.blocked.length ? html`<div class="note bad" style="margin-top:10px"><div><b>${plural(p.blocked.length, 'order')} cannot be loaded.</b>${few(p.blocked, function (x) { return html`<div class="small"><span class="no">${x.key}</span> ${x.why}</div>`; })}</div></div>` : ''}
-      <div class="row" style="margin-top:14px"><button class="btn pri" data-act="up-load" id="up-load" ${raw(n || p.fill.length ? '' : 'disabled')}>${n ? 'Load ' + plural(p.items, 'card') : p.fill.length ? 'Add ' + plural(p.fill.length, 'tracking number') : 'Nothing to load'}</button>
+      <div class="row" style="margin-top:14px"><button class="btn pri" data-act="up-load" id="up-load" ${raw((n || p.fill.length) && !this.psaBusy ? '' : 'disabled')}>${this.psaBusy ? 'Looking up certs at PSA' : n ? 'Load ' + plural(p.items, 'card') : p.fill.length ? 'Add ' + plural(p.fill.length, 'tracking number') : 'Nothing to load'}</button>
         <span class="small" id="up-progress" role="status">${!n && !p.fill.length ? (p.loaded ? 'Everything in this sheet is already on file.' : st.map.name < 0 ? '' : 'No rows could be read as cards.') : ''}</span></div></div>`.s;
   },
   /* Y3: every card with its sport beside it. The ones with no sport come first; a pick is kept for its row. */
@@ -7067,14 +7125,15 @@ VIEWS.upload = {
     var order = cards.filter(function (c) { return !c.league; }).concat(cards.filter(function (c) { return c.league && !c.sure; }), cards.filter(function (c) { return c.league && c.sure; }));
     box.innerHTML = html`<div class="ph"><h2>3. Set the sport</h2><span class="muted small" id="up-sleft"></span></div>
       <div class="pb"><p class="small muted" style="margin-bottom:10px">${this.players ? 'The site looked up each player and filled in the sport. Cards it is not sure about are at the top: pick the sport, or press Right if it is already right.' : 'The tracker makes a first guess from the title. Go down the list and change any that are wrong.'}</p>
+      <p class="small up-psa" id="up-psa" role="status" hidden></p>
       ${ns > 1 ? html`<div class="row" style="margin-bottom:10px"><span>Set every blank one to</span>${this.sportPick('all', '', 'Sport for every blank card')}</div>` : ''}
       <div class="scroll-x" style="max-height:460px;overflow:auto"><table class="tbl" id="up-sports"><thead><tr><th class="num" style="width:56px">Row</th><th style="min-width:200px">Card</th><th class="num">Price</th><th style="width:130px">Sport</th><th style="width:70px">Group</th></tr></thead>
       <tbody>${order.slice(0, max).map(function (c) { return html`<tr data-row="${c.row}"><td class="num">${c.row}</td><td>${c.name}<span class="up-chk">${VIEWS.upload.checkOf(c)}</span></td><td class="num">${money(c.cents)}</td><td>${VIEWS.upload.sportPick(c.row, c.league, 'Sport for row ' + c.row)}</td><td><b class="up-g">${VIEWS.upload.groupOfRow(c)}</b></td></tr>`; })}</tbody></table></div>
       ${order.length > max ? html`<div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-act="up-more">Show more</button><span class="small muted">Showing ${max.toLocaleString('en-US')} of ${order.length.toLocaleString('en-US')}. The rest keep the tracker's guess.</span></div>` : ''}</div>`.s;
-    this.left();
+    this.left(); this.psaLine();
   },
   sportPick: function (key, cur, label) { return html`<select data-up="sport-${key}" aria-label="${label}" style="width:auto">${cur ? '' : opt('', 'Pick one', '')}${C.LEAGUES.map(function (l) { return opt(l, l, cur); })}</select>`; },
-  checkOf: function (c) { return c.league && !c.sure ? html`<span class="warnline small">Check this one. ${c.why}. <button type="button" class="btn sm" data-act="up-right" data-row="${c.row}">Right</button></span>` : ''; },
+  checkOf: function (c) { return c.psa === 'not_found' ? html`<span class="warnline small">PSA has no card with cert ${c.cert}. Check the number.</span>` : c.league && !c.sure ? html`<span class="warnline small">Check this one. ${c.why}. <button type="button" class="btn sm" data-act="up-right" data-row="${c.row}">Right</button></span>` : ''; },
   groupOfRow: function (c) { var st = this.st, cents = c.qty > 1 && st.qtyAs === 'lot' ? (st.priceIs === 'row' ? c.cents : c.cents * c.qty) : c.qty > 1 && st.priceIs === 'row' ? Math.floor(c.cents / c.qty) : c.cents; return C.groupCode(C.groupNo({ graded: c.graded, league: c.league, cents: cents })); },
   left: function () {
     var n = this.built.noSport.length, k = this.built.cards.filter(function (c) { return c.league && !c.sure; }).length, e = $('#up-sleft'), t = [];
