@@ -817,6 +817,37 @@ html.gated body > *:not(.gate) { visibility: hidden; }
 @media (max-width: 860px) { .pp-add { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pp-add .btn { grid-column: 1 / -1; } }
 @media (max-width: 480px) { .pp-add { grid-template-columns: minmax(0, 1fr); } }
 
+
+/* card library (H1 to H5): the answer is read from arm's length, so it is the biggest thing on the screen */
+.lib { border: 1px solid var(--edge); border-radius: 12px; background: var(--card); padding: 18px 20px 20px; display: grid; gap: 14px; }
+.lib > * { min-width: 0; }
+.lib-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.lib-modes button { font: 700 17px/1.1 var(--display); color: var(--ink-2); background: transparent; border: 1px solid var(--edge); border-radius: 8px; padding: 15px 8px; cursor: pointer; }
+.lib-modes button:hover { color: var(--ink); }
+.lib-modes button[aria-pressed="true"] { background: var(--laser); border-color: var(--laser); color: var(--on-laser); }
+.lib-modes button:focus-visible, .lib-cells button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.lib-to { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .lib-to[hidden] { display: none; }
+.lib-to > span { color: var(--ink-2); font-size: 14px; margin-right: 2px; }
+.lib form { display: flex; gap: 8px; }
+.lib form input { flex: 1; min-width: 0; font: 500 24px/1.1 var(--font); background: var(--table); color: var(--ink); border: 2px solid var(--edge); border-radius: 8px; padding: 12px 14px; }
+.lib form input:focus { border-color: var(--laser); outline: none; }
+.lib form .btn { padding: 0 22px; font-size: 16px; }
+.lib-say { min-height: 64px; color: var(--ink-2); display: grid; gap: 12px; align-content: center; }
+.lib-say.on { border-top: 1px solid var(--rule); padding-top: 16px; color: var(--ink); }
+.lib-do { font: 700 22px/1.2 var(--display); color: var(--ink); }
+.lib-spot { display: flex; flex-wrap: wrap; gap: 8px 44px; }
+.lib-spot i { display: block; font: 500 15px/1 var(--font); color: var(--ink-2); font-style: normal; margin-bottom: 6px; }
+.lib-spot b { display: block; font: 800 clamp(56px, 13vw, 116px)/.95 var(--display); color: var(--laser); font-variant-numeric: tabular-nums; }
+.lib-card { font-size: 17px; } .lib-else { display: grid; gap: 4px; } .lib-else b { font: 700 34px/1.1 var(--display); color: var(--warn); } .lib-else > span { color: var(--ink-2); }
+#lib-err { font-size: 18px; }
+.lib-at { font: 700 17px/1.2 var(--display); color: var(--laser); white-space: nowrap; width: 1%; padding-right: 20px !important; } .lib-at.off { color: var(--ink-2); font-size: 14px; }
+.lib-g { font: 700 16px/1 var(--display); }
+.lib-boxes { display: grid; gap: 14px; padding: 6px 0 10px; }
+.lib-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 4px; margin-top: 6px; }
+.lib-cells > * { font: 500 12px/1 var(--font); font-variant-numeric: tabular-nums; text-align: center; padding: 8px 0; border-radius: 4px; border: 1px dashed var(--edge); color: var(--ink-2); background: transparent; }
+.lib-cells > .f { border: 1px solid transparent; background: var(--tint-good); color: var(--ink); cursor: pointer; }
+@media (max-width: 560px) { .lib { padding: 14px; } .lib-modes button { font-size: 15px; padding: 14px 4px; } .lib-spot { gap: 8px 26px; } .lib form input { font-size: 19px; } }
+.lib-card .t2 { display: block; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -833,6 +864,7 @@ html.gated body > *:not(.gate) { visibility: hidden; }
     <a href="#home" data-tab="home">Scan</a>
     <a href="#receive" data-tab="receive">Receive</a>
     <a href="#labels" data-tab="labels">Labels<span class="cnt" id="cnt-labels" hidden></span></a>
+    <a href="#library" data-tab="library">Library</a>
     <a href="#sales" data-tab="sales">Sales</a>
     <a href="#overview" data-tab="overview">Overview</a>
     <a href="#more" data-tab="more">More</a>
@@ -1892,6 +1924,22 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   }
   function groupCode(n) { return n ? 'G' + n : 'G?'; }
 
+  /* H1 (owner 2027-01-02: "when a card is taken we scan it out and when we scan a card that was bought in the ai tells us where
+     to put it ... refilled in the first missing spot"): the card library works like a car park. A spot is bin, box and place in
+     the box, "G32-A-17". A bin is a group (Y1); its boxes are A, B, C ... and each box holds a set number of cards. A card being
+     put away gets the first open spot of its bin, counting box by box from A-1, so a gap is filled before the row grows. */
+  function boxLetter(n) { var s = ''; while (n > 0) { n--; s = String.fromCharCode(65 + n % 26) + s; n = Math.floor(n / 26); } return s; }
+  function boxIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + s.charCodeAt(i) - 64; return n; }
+  function parseSpot(v) {
+    var m = /^G(\d{1,2})-([A-Z]{1,2})-(\d{1,3})$/.exec(String(v == null ? '' : v));
+    return m && +m[1] >= 1 && +m[1] <= 40 && +m[3] >= 1 ? { g: +m[1], box: m[2], n: +m[3] } : null;
+  }
+  function spotName(g, box, n) { return 'G' + g + '-' + box + '-' + n; }
+  function spotWords(v) { var s = parseSpot(v); return s ? 'G' + s.g + ', box ' + s.box + ', spot ' + s.n : String(v || ''); }
+  function firstSpot(g, size, isTaken) {
+    for (var b = 1; b <= 702; b++) { var box = boxLetter(b); for (var n = 1; n <= size; n++) { var s = spotName(g, box, n); if (!isTaken(s)) return s; } }
+    return '';
+  }
   function itemTitle(it) {
     // T1: a listing title, kept word for word, is the title until someone clears it
     var named = it.name == null ? '' : String(it.name).replace(/\s+/g, ' ').trim();
@@ -2091,6 +2139,11 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
      3.1 pt under the number, so nothing reaches the cut between the two stickers. A short description leaves taller bars. */
   function boldWidth(s, size) { return textWidth(s, size) + 0.05 * size * s.replace(/[^A-Za-z]/g, '').length; }      // letters are a little wider in bold, figures are not
   function turnedLabelOps(label, L, x0, y0) {
+    if (label.tag) {      // H4: a box tag, no bars: the box in big letters and what goes in it underneath
+      var ts = Math.min(17, Math.floor(56 / boldWidth(label.tag, 1) * 10) / 10), sub = ascii(String(label.text || ''));
+      return ['q 0 1 -1 0 ' + f2(x0 + L.w) + ' ' + f2(y0) + ' cm', 'BT /F2 ' + ts + ' Tf ' + f2((72 - boldWidth(label.tag, ts)) / 2) + ' 13.5 Td ' + pdfText(label.tag) + ' Tj ET',
+        'BT /F1 6 Tf ' + f2((72 - textWidth(sub, 6)) / 2) + ' 5 Td ' + pdfText(sub) + ' Tj ET', 'Q'].join('\n');
+    }
     var code = label.code ? ascii(String(label.code)).slice(0, 8) : pad7(label.num), b = code128Bars(code), X = L.module, W = 72, H = 36, ops = [];
     var dot = function (v) { return Math.round(v / D300) * D300; };
     var lines = label.text ? wrapLines(label.text, 5, L.room, 1) : [], size = 5;
@@ -3240,7 +3293,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
     pad7: pad7, parseNumber: parseNumber, issueNumbers: issueNumbers,
     code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128, dataMatrix: dataMatrix, dmCodewords: dmCodewords,
-    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, seenBefore: seenBefore, psaCard: psaCard, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
+    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, boxLetter: boxLetter, boxIndex: boxIndex, parseSpot: parseSpot, spotName: spotName, spotWords: spotWords, firstSpot: firstSpot, seenBefore: seenBefore, psaCard: psaCard, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
     KIND_LABEL: KIND_LABEL, STATUS_LABEL: STATUS_LABEL, itemTitle: itemTitle,
     LAYOUTS: LAYOUTS, labelsPdf: labelsPdf, ascii: ascii, fit: fit, wrap2: wrap2, wrapLines: wrapLines, textWidth: textWidth,
     scanKey: scanKey, trackingKey: trackingKey, trackingMatches: trackingMatches, looksLikeTracking: looksLikeTracking,
@@ -3458,6 +3511,7 @@ function rebuild() {
   });
   RC.s = sc;
   slist.sort(function (a, b) { return (a.doc.no || 0) - (b.doc.no || 0); });
+  var backs = S.backs = {};      // H4: cards a finished stream did not sell, and when they were scanned into it
   slist.forEach(function (Sa) {
     var rows = Sa.totals.rows;
     for (var i = 0; i < rows.length; i++) {
@@ -3465,7 +3519,7 @@ function rebuild() {
       row.item = it || null; row.clash = undefined;
       if (!it) continue;
       if (it.sale) { row.clash = it.sale; continue; }
-      if (!row.held) continue;                               // S5: a finished sale lets go of what did not sell, unless it was told they sold
+      if (!row.held) { var ub = backs[it.id], ua = String(row.lot.at || ''); if (!ub || ua > ub.at) backs[it.id] = { at: ua, no: Sa.doc.no }; continue; }      // S5: a finished sale lets go of what did not sell, unless it was told they sold
       it.sale = row.link || (row.link = { sid: Sa.id, no: Sa.doc.no, name: Sa.doc.name || '', lot: row.lot.n, auc: row.auc || '', price: row.price, fee: row.fee, profit: row.profit, sold: row.sold, date: Sa.doc.date || '' });      // kept with the row, so a scan does not make it again for every card ever sold
       RC.sold.push(it);
     }
@@ -3516,6 +3570,7 @@ function rebuild() {
   });
   llist.sort(function (a, b) { return (b.doc.no || 0) - (a.doc.no || 0); });
   S.llist = llist; S.lById = lById;
+  S.turn = (S.turn || 0) + 1;      // a stream changes what its cards say without a new list of cards
   S.plist = base.plist; S.pById = base.pById; S.items = items; S.itemById = itemById; S.byNum = base.byNum; S.ledger = base.ledger; S.stats = st; S.examples = base.examples;
 }
 
@@ -3827,7 +3882,7 @@ var Store = (function () {
      and state.nextPurchase; if it throws, nothing is written. */
   async function numbering(fn) {
     var floor = S.plan && S.plan.floor > 0 && S.plan.floor < cfg().rollStart ? S.plan.floor : 0;   // B12: never below the floor of the file that comes with this page
-    if (!db) { var ls = clone(local.numbering); if (ls.next < floor) ls.next = floor; var lo = fn(ls); local.numbering = ls; publishLocal(); return lo; }
+    if (!db) { var ls = clone(local.numbering); if (ls.next < floor) ls.next = floor; ls.spots = ls.spots || {}; var lo = fn(ls); local.numbering = ls; publishLocal(); return lo; }
     var ref = db.doc('meta/numbering'), got = false;
     for (var i = 0; i < 10 && !got; i++) {
       var r = await call(function () { return ref.acquire({ holder: HOLDER, ttlMs: 8000 }); });
@@ -3842,8 +3897,9 @@ var Store = (function () {
       var cur = snap.exists ? (snap.data() || {}) : {};
       var st = { next: cur.next > 0 ? cur.next : 1, nextPurchase: cur.nextPurchase > 0 ? cur.nextPurchase : 1 };
       if (st.next < floor) st.next = floor;
+      st.spots = cur.spots && typeof cur.spots === 'object' ? clone(cur.spots) : {};      // H2: library spots given out in the last minutes
       var out = fn(st);
-      await call(function () { return ref.set({ next: st.next, nextPurchase: st.nextPurchase, at: nowIso() }); });
+      await call(function () { return ref.set({ next: st.next, nextPurchase: st.nextPurchase, spots: st.spots, at: nowIso() }); });
       S.numbering = { next: st.next, nextPurchase: st.nextPurchase };
       return out;
     } finally {
@@ -4085,12 +4141,12 @@ function parseHash() {
   return VIEWS[h] ? { name: h, arg: '' } : { name: 'home', arg: '' };
 }
 // the six tabs: the screens people need less often sit under More
-var TAB_OF = { s: 'sales', a: 'home', l: 'home', lists: 'home', upload: 'home', move: 'home', bulk: 'more', wipe: 'more', help: 'more', people: 'more', team: 'more', p: 'more', purchases: 'more', i: 'more', items: 'more', edit: 'more', buy: 'more', reports: 'more', activity: 'more', setup: 'more' };
+var TAB_OF = { s: 'sales', a: 'home', l: 'home', lists: 'home', upload: 'home', move: 'home', library: 'library', bulk: 'more', wipe: 'more', help: 'more', people: 'more', team: 'more', p: 'more', purchases: 'more', i: 'more', items: 'more', edit: 'more', buy: 'more', reports: 'more', activity: 'more', setup: 'more' };
 
 /* R1 (website): each login type opens only its own screens. The master, and anyone using the tracker inside Claude
    (no login type), opens every screen. The database refuses the same things on its side (site/schema.sql). */
-var ROLE_VIEWS = { intake: ['receive', 'labels'], curator: ['lists', 'l'], shipper: ['sales', 's'] };
-var ROLE_TABS = { intake: ['receive', 'labels'], curator: ['home'], shipper: ['sales'] };
+var ROLE_VIEWS = { intake: ['receive', 'labels', 'library'], curator: ['lists', 'l', 'library'], shipper: ['sales', 's', 'library'] };
+var ROLE_TABS = { intake: ['receive', 'labels', 'library'], curator: ['home', 'library'], shipper: ['sales', 'library'] };
 function mayOpen(name) { var list = S.role && ROLE_VIEWS[S.role]; return !list || list.indexOf(name) >= 0; }
 function roleHome() { var list = S.role && ROLE_VIEWS[S.role]; return list ? list[0] : 'home'; }
 
@@ -4110,7 +4166,7 @@ var App = {
       if (e.key === 'Escape' && Modal.el && !Modal.busy) { Modal.close(); return; }
       // a scanner types digits wherever the cursor is: catch them when no box has focus
       var t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-      if (!typing && !Modal.el && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { var q = $('#scan-main') || $('#rc-in') || ($('#sv-scan') && !$('#sv-scan').hidden ? $('#sl-in') : null) || ($('#lv-scan') && !$('#lv-scan').hidden ? $('#ls-in') : null) || $('#quick-in'); if (q && !q.disabled) q.focus(); }
+      if (!typing && !Modal.el && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { var q = $('#scan-main') || $('#lib-in') || $('#rc-in') || ($('#sv-scan') && !$('#sv-scan').hidden ? $('#sl-in') : null) || ($('#lv-scan') && !$('#lv-scan').hidden ? $('#ls-in') : null) || $('#quick-in'); if (q && !q.disabled) q.focus(); }
     });
     $('#quick').addEventListener('submit', function (e) { e.preventDefault(); var inp = $('#quick-in'); if (lookup(inp.value)) inp.value = ''; else inp.select(); });
     App.go();
@@ -4217,6 +4273,7 @@ var ICONS = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
   scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 8.5v1.5M11 8.5v1.5M13.5 8.5v1.5M16 8.5v1.5M8 14v1.5M11 14v1.5M13.5 14v1.5M16 14v1.5"/><path class="a" d="M2.5 12h19"/>',
   box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/><path class="a" d="M8 5.25l8 4.5v3.5"/>',
+  shelf: '<path d="M3 3v18M21 3v18M3 12h18M3 20h18"/><path class="a" d="M7 6v6M10.5 5v7M14 6v6M7 14.5V20M10.5 14.5V20"/>',
   label: '<rect x="2.75" y="6" width="18.5" height="12" rx="2"/><path d="M6.5 9.5v5M9 9.5v5M11.5 9.5v5M17.5 9.5v5"/><path class="a" d="M14.5 9.5v5"/>',
   tag: '<path d="M4 4h7.5l8.5 8.5-7.5 7.5L4 11.5z"/><circle class="a f" cx="8.25" cy="8.25" r="1.5"/>',
   sheet: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14.75h18M9.5 9.5V20"/><path class="a" d="M3 9.5h18"/>',
@@ -4234,7 +4291,7 @@ var ICONS = {
   timer: '<circle cx="12" cy="13.5" r="7.25"/><path d="M9.75 3h4.5M12 3v3.25M18.4 7.1l1.35-1.35"/><path class="a" d="M12 9.75v3.75l2.5 1.6"/>',
   dots: '<circle class="f" cx="5.5" cy="12" r="1.6"/><circle class="f" cx="12" cy="12" r="1.6"/><circle class="a f" cx="18.5" cy="12" r="1.6"/>'
 };
-var TAB_ICON = { home: 'scan', receive: 'box', labels: 'label', sales: 'tag', overview: 'grid', more: 'dots' };
+var TAB_ICON = { library: 'shelf', home: 'scan', receive: 'box', labels: 'label', sales: 'tag', overview: 'grid', more: 'dots' };
 function icon(name) { return raw('<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + (ICONS[name] || '') + '</svg>'); }
 function job(to, title, text, now, ic) { return html`<a class="job" href="#${to}"><span class="jb">${icon(ic)}</span><b>${title}</b><span class="tx">${text}</span>${now ? html`<i>${now}</i>` : ''}</a>`; }
 VIEWS.home = {
@@ -4264,6 +4321,7 @@ VIEWS.home = {
     var st = S.stats, open = S.slist.filter(function (Sa) { return !Sa.doc.done; }).length;
     box.innerHTML = html`
       ${job('receive', 'A package arrived', 'Scan its shipping label and tick off the cards inside.', st.wayOrders ? plural(st.wayOrders, 'order') + ' on the way' : '', 'box')}
+      ${job('library', 'Card library', 'Find a card, put one away, or take one out. The site knows the spot.', '', 'shelf')}
       ${job('labels', 'Print/reprint stickers', 'Download the barcode labels and print them, or print one again.', st.toPrint ? plural(st.toPrint, 'sticker') + ' to print' : '', 'label')}
       ${job('sales', 'Sell cards', 'Run a stream: scan each card as it sells and see what the day made.', open ? plural(open, 'stream') + ' open' : '', 'tag')}
       ${job('lists', 'Scan to CSV', 'Scan cards into a list and download a spreadsheet of what each one was bought for.', S.llist.length ? plural(S.llist.length, 'list') + ' saved' : '', 'sheet')}
@@ -4578,7 +4636,7 @@ VIEWS.items = {
       if (f.status === 'nolabel') { if (it.num || it.status === 'void') return false; }
       else if (f.status && it.status !== f.status) return false;
       if (f.channel && p.channel !== f.channel) return false;
-      if (f.loc && (f.loc === '-' ? !!it.loc : it.loc !== f.loc)) return false;
+      if (f.loc && (f.loc === '-' ? !!it.loc : f.loc === 'Card library' ? !C.parseSpot(it.loc) : it.loc !== f.loc)) return false;
       if (!words.length) return true;
       var hay = [it.title, it.num ? pad7(it.num) : '', it.num || '', (it.old || []).map(pad7).join(' '), it.cert, it.sport, it.loc, it.note, p.source, p.seller, p.ref, p.buyer, pno(p.no)].join(' ').toLowerCase();
       return words.every(function (w) { return hay.indexOf(w) >= 0; });
@@ -6448,7 +6506,8 @@ VIEWS.move = {
       if (it.status === 'void' || it.status === 'split' || it.status === 'cancelled' || it.status === 'returned') return;
       var sold = it.sale && it.sale.sold;
       if (!it.loc) { if (it.status === 'stock' && !sold) { none.n++; none.c += it.cost.total; } return; }
-      var r = by[it.loc] || (other[it.loc] = other[it.loc] || { n: 0, c: 0 });
+      var at = C.parseSpot(it.loc) ? 'Card library' : it.loc;      // H1: every spot of the library counts as one place here
+      var r = by[at] || (other[at] = other[at] || { n: 0, c: 0 });
       if (!sold) { r.n++; r.c += it.cost.total; }
     });
     if (this.place && names.indexOf(this.place) < 0) this.place = '';
@@ -7323,6 +7382,231 @@ ACT['up-load'] = async function () {
   }
 };
 ACT['up-labels'] = function () { var v = VIEWS.upload; if (!v.done) return; VIEWS.labels.pick = v.done.ids.slice(); VIEWS.labels.all = true; location.hash = 'labels'; };
+
+/* ------------------------------------------------ the card library (rules H1 to H5)
+   H1 spots and the first open one: core.js. A card's place is its `loc`, as on Move cards; in the library it reads "G32-A-17".
+   H2 Put away: scan a card, the screen says its spot, and the spot is taken. The spot is chosen while holding the numbering lock,
+      and the last ten minutes of spots given out are kept beside the numbers, so two people scanning at once never get the same one.
+   H3 Take out: scan a card and say where it is going. Its spot is open from then on. A card scanned into a stream has left too.
+   H4 A card that comes back is put away like a new one: the first open spot, which may not be its old one.
+   H5 Every login can look a card up. Only a master or intake login moves cards, because the database lets only them change cards. */
+var OUT_TO = ['Stream table', 'Shipping', 'Out for grading', 'Somewhere else'];
+var SPOT_MEMORY = 600000;
+function boxSize(g) { var c = cfg(), n = parseInt(g > 20 ? c.boxSlab : c.boxRaw, 10); return n >= 5 && n <= 500 ? n : 50; }
+function mayStore() { return S.canWrite && (!S.role || S.role === 'master' || S.role === 'intake'); }
+function libState() {      // who is in which spot; worked out once for each change to the records
+  if (libState.of === S.items && libState.at === S.turn && libState.val) return libState.val;
+  var spot = {}, lost = [], out = [], none = [], bins = {};
+  var bin = function (g) { return bins[g] || (bins[g] = { home: 0, all: 0, last: 0 }); };
+  S.items.forEach(function (it) {
+    if (!it.num || it.status !== 'stock' || it.sale) return;
+    if (it.grp) bin(it.grp).all++;
+    var p = C.parseSpot(it.loc);
+    if (!p) { (it.loc ? out : none).push(it); return; }
+    if (leftSince(it)) { lost.push(it); return; }
+    var have = spot[it.loc];
+    if (have && String(have.locAt || '') >= String(it.locAt || '')) { lost.push(it); return; }      // came back from a stream after its spot was filled again
+    if (have) lost.push(have);
+    spot[it.loc] = it;
+  });
+  Object.keys(spot).forEach(function (k) { var p = C.parseSpot(k), b = bin(p.g); b.home++; b.last = Math.max(b.last, (C.boxIndex(p.box) - 1) * 1000 + p.n); });
+  libState.of = S.items; libState.at = S.turn;
+  return (libState.val = { spot: spot, lost: lost, out: out, none: none, bins: bins });
+}
+// a card that went through a finished stream after it was put away is off the shelf, even though it did not sell
+function leftSince(it) { var b = S.backs && S.backs[it.id]; return b && b.at > String(it.locAt || '') ? b : null; }
+function cardLink(it, text) { return mayOpen('i') ? html`<a href="#i-${it.id}">${text}</a>` : text; }
+function atHome(it) { return libState().spot[it.loc] === it; }
+// where a card is, in words, for the big answer and the lists
+function whereIs(it) {
+  if (it.sale) return { at: it.sale.sold ? 'Sold' : 'In a stream', sub: 'Stream ' + sno(it.sale.no) };
+  if (it.status !== 'stock') return { at: C.STATUS_LABEL[it.status] || it.status, sub: '' };
+  var p = C.parseSpot(it.loc);
+  if (p && atHome(it)) return { spot: p, at: it.loc, sub: '' };
+  if (p && leftSince(it)) return { at: 'Unsold, back from stream ' + sno(leftSince(it).no), sub: 'Put it away to get a spot.' };
+  if (p) return { at: 'No spot', sub: 'Its old spot was filled again. Put it away to get a new one.' };
+  if (it.loc) return { at: it.loc, sub: 'Out of the library' };
+  return { at: 'No spot yet', sub: it.grp ? 'Put it away to get one in G' + it.grp + '.' : 'It has no bin yet.' };
+}
+function openSpot(g, spots, id) {
+  var st = libState(), size = boxSize(g), now = Date.now();
+  return C.firstSpot(g, size, function (k) {
+    if (st.spot[k] && st.spot[k].id !== id) return true;
+    var r = spots && spots[k]; if (!r || r.i === id || now - r.t > SPOT_MEMORY) return false;
+    var who = S.itemById && S.itemById[r.i];      // that card has moved on since: the spot is open again
+    return !(who && (who.sale || who.loc !== k) && Date.parse(who.locAt || 0) > r.t);
+  });
+}
+function cardOfScan(text) {
+  var n = C.parseNumber(text); if (!n) throw userError('That is not a sticker number.');
+  var hit = S.byNum[n]; if (!hit) throw userError('No card has number ' + pad7(n) + '.');
+  if (hit.retired) throw userError(pad7(n) + ' is a retired sticker. The card now carries ' + (hit.item.num ? pad7(hit.item.num) : 'no number') + '.');
+  return hit.item;
+}
+async function putAway(it) {
+  if (it.sale) throw userError(pad7(it.num) + ' is in stream ' + sno(it.sale.no) + '. Take it out of the stream first, then put it away.');
+  if (it.status !== 'stock' && it.status !== 'ordered') throw userError(pad7(it.num) + ' is marked ' + (C.STATUS_LABEL[it.status] || it.status).toLowerCase() + ', so it has no spot.');
+  if (it.grp == null) throw userError('Sealed packs and boxes do not go in the card bins.');
+  if (!it.grp) throw userError(pad7(it.num) + ' has no bin (G?). Open the card, fix its sport or price, and scan it again.');
+  var now = C.parseSpot(it.loc);
+  if (now && now.g === it.grp && atHome(it)) return { it: it, spot: it.loc, same: true };
+  var from = it.loc || '', spot = await Store.numbering(function (st) {
+    var k = openSpot(it.grp, st.spots, it.id), t = Date.now();
+    Object.keys(st.spots).forEach(function (x) { if (!(t - st.spots[x].t <= SPOT_MEMORY)) delete st.spots[x]; });
+    st.spots[k] = { i: it.id, t: t - 1 };
+    return k;
+  });
+  if (it.status === 'ordered') {      // it is in someone's hand, so it has arrived: both are saved together
+    var f = {}, t = 'Arrived, put away in ' + spot; f[it.id] = { loc: spot, locAt: nowIso(), locBy: S.me || null, status: 'stock', arrived: C.today() };
+    await Store.patchPurchase(it.pid, { items: f, history: arrivalLines([{ id: it.id, num: it.num, text: t }]), updatedAt: nowIso() });
+  } else await setLoc(it, spot);
+  return { it: it, spot: spot, from: from };
+}
+function setLoc(it, loc) {
+  var items = {}; items[it.id] = { loc: loc, locAt: nowIso(), locBy: S.me || null };
+  return Store.patchPurchase(it.pid, { items: items, updatedAt: nowIso() });
+}
+
+VIEWS.library = {
+  mode: 'find', to: OUT_TO[0], q: '', hit: null, err: '', log: [], bin: 0, busy: false, queue: Promise.resolve(),
+  mount: function (el) {
+    var self = this, w = mayStore();
+    if (!w) this.mode = 'find';
+    el.innerHTML = html`<div class="vh"><div><h1>Card library</h1><p class="sub">Every card has a spot. Scan a card in and the site says where it goes. Scan it out and the spot opens up for the next one.</p></div></div>
+      <section class="lib" id="lb-scan" data-mode="${this.mode}">
+        ${w ? html`<div class="lib-modes" role="group" aria-label="What are you doing?">${[['find', 'Find a card'], ['in', 'Put away'], ['out', 'Take out']].map(function (m) { return html`<button type="button" data-act="lib-mode" data-m="${m[0]}" aria-pressed="false">${m[1]}</button>`; })}</div>` : ''}
+        <div class="lib-to" id="lib-to" hidden></div>
+        <form data-form="lib"><input id="lib-in" autocomplete="off" aria-label="Sticker number, name or cert"><button class="btn pri" type="submit">Go</button></form>
+        <div class="lib-say" id="lib-say" role="status" aria-live="assertive"></div>
+      </section>
+      <section class="panel" id="lib-found" hidden></section>
+      <section class="panel" id="lib-log" hidden></section>
+      <section class="panel" id="lib-bins"></section>
+      <section class="panel" id="lib-out"></section>
+      ${w && (!S.role || S.role === 'master') ? html`<section class="panel"><div class="ph"><h2>Boxes</h2></div><div class="pb"><div class="grid">
+        <label class="f c3"><span>Slabs in one box</span><input type="text" inputmode="numeric" id="lib-slab" value="${boxSize(21)}" autocomplete="off"></label>
+        <label class="f c3"><span>Raw cards in one box</span><input type="text" inputmode="numeric" id="lib-raw" value="${boxSize(1)}" autocomplete="off"></label></div>
+        <div class="row" style="margin-top:12px"><button type="button" class="btn" data-act="lib-size">Save box sizes</button>${Store.canSave() ? html`<button type="button" class="btn" data-act="lib-tags">Download box tags</button>` : ''}<span class="small muted">Set this before the first card goes in. Cards already put away keep their spots.</span></div></div></section>` : ''}`.s;
+    el.onsubmit = function (e) { if (e.target.getAttribute('data-form') !== 'lib') return; e.preventDefault(); var inp = $('#lib-in'), t = inp.value; if (self.mode !== 'find') inp.value = ''; self.take(t); };
+    el.oninput = function (e) { if (e.target.id === 'lib-in' && self.mode === 'find') { self.q = e.target.value; self.hit = null; self.err = ''; self.say(); self.found(); } };
+    this.setMode(this.mode, true); this.update();
+  },
+  setMode: function (m, quiet) {
+    this.mode = m; if (!quiet) { this.hit = null; this.err = ''; this.q = ''; }
+    var self = this, box = $('#lb-scan'), inp = $('#lib-in'); if (!box) return;
+    box.setAttribute('data-mode', m);
+    $$('[data-act="lib-mode"]', box).forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-m') === m ? 'true' : 'false'); });
+    inp.value = m === 'find' ? this.q : ''; inp.placeholder = m === 'find' ? 'Name, cert or sticker' : m === 'in' ? 'Scan the card coming in' : 'Scan the card going out'; inp.setAttribute('inputmode', m === 'find' ? 'text' : 'numeric');
+    var to = $('#lib-to'); to.hidden = m !== 'out';
+    to.innerHTML = html`<span>Going to</span>${OUT_TO.map(function (t) { return html`<button type="button" class="btn sm ${t === self.to ? 'pri' : ''}" data-act="lib-to" data-t="${t}" aria-pressed="${t === self.to ? 'true' : 'false'}">${t}</button>`; })}`.s;
+    this.say(); this.found(); this.focus();
+  },
+  focus: function () { var inp = $('#lib-in'); if (inp && window.matchMedia && window.matchMedia('(pointer: fine)').matches) inp.focus(); },
+  // scans are worked through one at a time, in the order they came, so a fast gun never loses one
+  take: function (text) {
+    var self = this, mode = this.mode, to = this.to;
+    if (mode === 'find') {
+      this.q = text; this.err = ''; this.hit = null;
+      if (C.parseNumber(text)) { var h = S.byNum[C.parseNumber(text)]; if (h && !h.retired) { this.hit = { kind: 'find', it: h.item }; $('#lib-in').select(); } else if (String(text).trim().length <= 7) this.err = 'No card has number ' + pad7(C.parseNumber(text)) + '.'; }
+      this.say(); this.found(); return;
+    }
+    if (!String(text).trim()) return;
+    this.queue = this.queue.then(async function () {
+      self.busy = true; self.say();
+      try {
+        var it = cardOfScan(text), prev = { loc: it.loc || '' };
+        if (mode === 'in') {
+          var r = await putAway(it); self.hit = { kind: 'in', it: it, spot: r.spot, same: r.same };
+          if (!r.same) self.log.unshift({ id: it.id, num: it.num, title: it.title, to: r.spot, kind: 'in', prev: prev });
+        } else {
+          if (it.status === 'void') throw userError(pad7(it.num) + ' was voided.');
+          var was = C.parseSpot(it.loc) && atHome(it) ? it.loc : '';
+          await setLoc(it, to); self.hit = { kind: 'out', it: it, to: to, was: was };
+          self.log.unshift({ id: it.id, num: it.num, title: it.title, to: to, was: was, kind: 'out', prev: prev });
+        }
+        if (self.log.length > 100) self.log.length = 100;
+        self.err = '';
+      } catch (e) { self.hit = null; self.err = e && e.userMsg ? e.userMsg : Store.explain(e); }
+      self.busy = false; if ($('#lib-say')) { self.say(); self.update(); self.focus(); }
+    });
+  },
+  say: function () {
+    var el = $('#lib-say'); if (!el) return;
+    var h = this.hit, big = function (p) { return html`<div class="lib-spot"><div><i>Bin</i><b>G${p.g}</b></div><div><i>Box</i><b>${p.box}</b></div><div><i>Spot</i><b>${p.n}</b></div></div>`; };
+    el.className = 'lib-say' + (this.err ? ' bad' : h ? ' on' : '');
+    if (this.busy) { el.innerHTML = html`<p>One moment…</p>`.s; return; }
+    if (this.err) { el.innerHTML = html`<p class="neg" id="lib-err">${this.err}</p>`.s; return; }
+    if (!h) { el.innerHTML = html`<p>${this.mode === 'find' ? 'Type a player, a cert or a number. You get the bin, the box and the spot.' : this.mode === 'in' ? 'Scan a card. The site picks the first open spot in its bin.' : 'Pick where it is going, then scan the card. Its spot opens up.'}</p>`.s; return; }
+    var line = html`<p class="lib-card"><span class="no">${pad7(h.it.num)}</span> ${cardLink(h.it, stickerText(h.it))}${stickerText(h.it) !== h.it.title ? html`<span class="t2">${h.it.title}</span>` : ''}</p>`;
+    if (h.kind === 'in') el.innerHTML = html`<p class="lib-do">${h.same ? 'It already lives here' : 'Put it here'}</p>${big(C.parseSpot(h.spot))}${line}`.s;
+    else if (h.kind === 'out') el.innerHTML = html`<p class="lib-do">Out: ${h.to}</p>${h.was ? html`<p><b>${h.was}</b> is open now. The next ${h.was.split('-')[0]} card you put away goes in the first open spot.</p>` : html`<p>It had no spot in the library.</p>`}${line}`.s;
+    else { var it = S.byNum[h.it.num] ? S.byNum[h.it.num].item : h.it, w = whereIs(it); el.innerHTML = html`<p class="lib-do">${w.spot ? 'It is here' : 'It is not on the shelf'}</p>${w.spot ? big(w.spot) : html`<p class="lib-else"><b>${w.at}</b>${w.sub ? html`<span>${w.sub}</span>` : ''}${it.loc && it.locAt && !it.sale ? html`<span>${whoHtml(it.locBy)}, ${fmtWhen(it.locAt)}</span>` : ''}</p>`}${line}`.s; if (typeof fillNames === 'function') fillNames(); }
+  },
+  found: function () {
+    var box = $('#lib-found'); if (!box) return;
+    var words = this.mode === 'find' && !this.hit ? this.q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    box.hidden = !words.length || this.q.trim().length < 2; if (box.hidden) return;
+    var list = S.items.filter(function (it) { if (!it.num || it.status === 'void') return false; var hay = (it.title + ' ' + (it.cert || '') + ' ' + pad7(it.num) + ' ' + (it.subject || '')).toLowerCase(); return words.every(function (w) { return hay.indexOf(w) >= 0; }); });
+    var rank = function (it) { var w = whereIs(it); return w.spot ? 0 : it.sale && it.sale.sold ? 3 : it.loc ? 1 : 2; };
+    list = list.map(function (it) { return { it: it, r: rank(it) }; }).sort(function (a, b) { return a.r - b.r || a.it.num - b.it.num; });
+    box.innerHTML = html`<div class="ph"><h2>${list.length ? plural(list.length, 'card') : 'Nothing found'}</h2><span class="muted small">${list.length > 50 ? 'First 50. Type more to narrow it down.' : ''}</span></div><div class="pb flush scroll-x">${list.length ? html`<table class="tbl"><tbody>${list.slice(0, 50).map(function (x) {
+      var it = x.it, w = whereIs(it); return html`<tr class="link" data-act="lib-pick" data-n="${it.num}"><td class="lib-at ${w.spot ? '' : 'off'}">${w.at}</td><td>${it.title}<span class="t2">${[stickerText(it) !== it.title ? stickerText(it) : '', pad7(it.num)].filter(Boolean).join(' · ')}</span></td></tr>`; })}</tbody></table>` : html`<div class="empty">No card matches “${this.q.trim()}”. Check the spelling or try the cert.</div>`}</div>`.s;
+  },
+  update: function () {
+    if (!$('#lib-bins')) return;
+    var st = libState(), self = this, gs = Object.keys(st.bins).map(Number).sort(function (a, b) { return a - b; });
+    if (this.mode === 'find') { this.say(); this.found(); }
+    var lg = $('#lib-log'); lg.hidden = !this.log.length;
+    lg.innerHTML = html`<div class="ph"><h2>Just now</h2>${this.log.length ? html`<button type="button" class="btn sm quiet" data-act="lib-undo">Undo the last one</button>` : ''}</div><div class="pb flush scroll-x"><table class="tbl"><tbody>${this.log.slice(0, 6).map(function (m) { return html`<tr><td class="lib-at ${m.kind === 'in' ? '' : 'off'}">${m.to}</td><td>${cardLink(m, m.title)}<span class="t2">${pad7(m.num)}${m.was ? ' · from ' + m.was : ''}</span></td><td>${m.kind === 'in' ? 'Put away' : 'Taken out'}</td></tr>`; })}</tbody></table></div>`.s;
+    var homeN = gs.reduce(function (t, g) { return t + st.bins[g].home; }, 0);
+    $('#lib-bins').innerHTML = html`<div class="ph"><h2>Bins</h2><span class="muted small" id="lib-count">${homeN.toLocaleString('en-US')} in their spot, ${st.none.length.toLocaleString('en-US')} never put away</span></div><div class="pb flush scroll-x">${gs.length ? html`<table class="tbl"><thead><tr><th>Bin</th><th>What goes in it</th><th class="num">In spots</th><th class="num">Gaps</th><th>Next card goes to</th><th></th></tr></thead><tbody>${gs.map(function (g) {
+      var b = st.bins[g], i = C.groupInfo(g), gaps = 0, size = boxSize(g), top = b.last; if (top) { var bx = Math.floor(top / 1000), all = bx * size + top % 1000; gaps = Math.max(0, all - b.home); }
+      return html`<tr class="${self.bin === g ? 'on' : ''}"><td><b class="lib-g">G${g}</b></td><td>${i ? i.text : ''}</td><td class="num">${b.home.toLocaleString('en-US')} of ${b.all.toLocaleString('en-US')}</td><td class="num">${gaps || ''}</td><td><span class="no">${openSpot(g, null, '')}</span></td><td>${b.home ? html`<button type="button" class="linkish" data-act="lib-bin" data-g="${g}">${self.bin === g ? 'Close' : 'See boxes'}</button>` : ''}</td></tr>${self.bin === g ? html`<tr><td colspan="6">${self.boxes(g)}</td></tr>` : ''}`; })}</tbody></table>` : html`<div class="empty"><b>No cards to put away yet</b><span>Cards show here once they have a sticker number.</span></div>`}</div>`.s;
+    var out = st.lost.concat(st.out).sort(function (a, b) { return String(a.locAt || '') < String(b.locAt || '') ? -1 : 1; });
+    $('#lib-out').innerHTML = html`<div class="ph"><h2>Out right now</h2><span class="muted small">${plural(out.length, 'card')}</span></div><div class="pb flush scroll-x">${out.length ? html`<table class="tbl"><thead><tr><th>Where</th><th>Card</th><th>Taken by</th><th>Since</th></tr></thead><tbody>${out.slice(0, 100).map(function (it) { var w = whereIs(it); return html`<tr><td class="lib-at off">${w.at}</td><td>${cardLink(it, it.title)}<span class="t2">${pad7(it.num)}</span></td><td>${whoHtml(it.locBy)}</td><td style="white-space:nowrap">${it.locAt ? fmtWhen(it.locAt) : ''}</td></tr>`; })}</tbody></table>${out.length > 100 ? html`<div class="empty">The longest 100 of ${out.length.toLocaleString('en-US')}.</div>` : ''}` : html`<div class="empty">Nothing is out. Every card that was put away is in its spot.</div>`}</div>`.s;
+    if (typeof fillNames === 'function') fillNames();
+  },
+  boxes: function (g) {
+    var st = libState(), size = boxSize(g), max = {}, top = 0;
+    Object.keys(st.spot).forEach(function (k) { var p = C.parseSpot(k); if (p.g !== g) return; var b = C.boxIndex(p.box); top = Math.max(top, b); max[b] = Math.max(max[b] || 0, p.n); });
+    var list = []; for (var b = 1; b <= top; b++) list.push(b);
+    return html`<div class="lib-boxes">${list.map(function (b) { var L = C.boxLetter(b), n = Math.max(size, max[b] || 0), cells = []; for (var i = 1; i <= n; i++) cells.push(i);
+      return html`<div><b>G${g}-${L}</b><div class="lib-cells">${cells.map(function (i) { var it = st.spot[C.spotName(g, L, i)]; return it ? html`<button type="button" data-act="lib-pick" data-n="${it.num}" title="${i}: ${it.title}" class="f">${i}</button>` : html`<span title="Spot ${i} is open">${i}</span>`; })}</div></div>`; })}</div>`;
+  }
+};
+ACT['lib-mode'] = function (el) { VIEWS.library.setMode(el.getAttribute('data-m')); };
+ACT['lib-to'] = function (el) { var v = VIEWS.library; v.to = el.getAttribute('data-t'); v.setMode('out'); };
+ACT['lib-bin'] = function (el) { var v = VIEWS.library, g = +el.getAttribute('data-g'); v.bin = v.bin === g ? 0 : g; v.update(); };
+ACT['lib-pick'] = function (el, e) { var h = S.byNum[+el.getAttribute('data-n')]; if (!h) return; var v = VIEWS.library; v.mode = 'find'; v.setMode('find', true); v.hit = { kind: 'find', it: h.item }; v.say(); v.found(); $('#lb-scan').scrollIntoView({ block: 'start' }); };
+ACT['lib-undo'] = function () {
+  var v = VIEWS.library; if (!v.log.length || !mayStore()) return;
+  v.queue = v.queue.then(async function () {
+    var m = v.log[0]; if (!m) return;
+    var h = S.byNum[m.num]; if (!h) return;
+    try {
+      var held = C.parseSpot(m.prev.loc) && libState().spot[m.prev.loc];
+      if (held && held.id !== m.id) throw userError(m.prev.loc + ' was filled again. Put the card away to get a new spot.');
+      await setLoc(h.item, m.prev.loc); v.log.shift(); v.hit = null; v.err = '';
+      toast(pad7(m.num) + (m.prev.loc ? ' is back to ' + m.prev.loc + '.' : ' has no spot again.'));
+    } catch (e) { v.err = e && e.userMsg ? e.userMsg : Store.explain(e); v.hit = null; }
+    v.say(); v.update();
+  });
+};
+ACT['lib-size'] = async function () {
+  var a = parseInt($('#lib-slab').value, 10), b = parseInt($('#lib-raw').value, 10); if (!(a >= 5 && a <= 500 && b >= 5 && b <= 500)) { toast('A box holds 5 to 500 cards.', { bad: true }); return; }
+  try { await Store.saveConfig(Object.assign({}, cfg(), { boxSlab: a, boxRaw: b, updatedAt: nowIso() })); toast('Box sizes saved.'); } catch (e) { toast(Store.explain(e), { bad: true }); }
+};
+ACT['lib-tags'] = async function (btn) {
+  var st = libState(), tags = [];
+  Object.keys(st.bins).map(Number).sort(function (a, b) { return a - b; }).forEach(function (g) {
+    var size = boxSize(g), b = st.bins[g], n = Math.max(Math.ceil(b.all / size), b.last ? Math.floor(b.last / 1000) + 1 : 0);
+    for (var i = 1; i <= n; i++) tags.push({ tag: 'G' + g + '-' + C.boxLetter(i), text: C.groupInfo(g).text });
+  });
+  if (!tags.length) { toast('No bins in use yet.', { bad: true }); return; }
+  btn.disabled = true;
+  try { if (await Store.saveFile('box-tags.pdf', C.labelsPdf(tags, 'dymo30333', 1))) toast('Box tags saved: ' + plural(tags.length, 'tag') + ', for the DYMO 30333 roll.'); } catch (e) { toast(Store.explain(e), { bad: true }); }
+  finally { btn.disabled = false; }
+};
 
 /* ------------------------------------------------ deleting many at once (rules D2, D3)
    D2 (owner 2027-01-01: "easily bulk delete ranges"): cards are picked by sticker number. Everything that would go is listed
