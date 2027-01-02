@@ -2054,7 +2054,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
      (0.24 pt): a bar module is 2 dots, with 10 modules of clear space each side. */
   var D300 = 72 / 300;
   var LAYOUTS = {
-    dymo30333: { name: 'DYMO 30333, 1 x 0.5 in, two to a row (LabelWriter 550)', kind: 'turned', exact: true, pageW: 72, pageH: 72, cols: 2, rows: 1, w: 36, h: 72, left: 0, topMargin: 0, pitchX: 36, pitchY: 72, module: 2 * D300, num: 5, room: 57 },
+    dymo30333: { name: 'DYMO 30333, 1 x 0.5 in, two to a row (LabelWriter 550)', kind: 'turned', exact: true, pageW: 72, pageH: 72, cols: 2, rows: 1, w: 36, h: 72, left: 0, topMargin: 0, pitchX: 36, pitchY: 72, module: 2 * D300, num: 6.5, room: 57 },
     // a full page; kept for the sheets printed before 2027-01-01, no longer offered
     sheet30: { old: true, name: 'Sheet of 30 (Avery 5160 size)', pageW: 612, pageH: 792, cols: 3, rows: 10, w: 189, h: 72, left: 13.5, topMargin: 36, pitchX: 198, pitchY: 72, module: 1.2 },
     // roll labels: one bar module is 3 dots of a 203 dpi thermal printer (3 x 72 / 203 pt), so every bar lands on whole dots
@@ -2099,7 +2099,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     // B16 (owner 2027-01-01): a graded card's cert is the line people read, so it is bold and as big as the sticker's length
     // allows; its bars are 15% shorter, and the number under them is smaller and lower
     if (label.big && lines.length) { var em = boldWidth(ascii(label.text), 1); size = Math.min(8, Math.floor(58 / em * 10) / 10); lines = [ascii(label.text)]; first = 22.7; }
-    // B17 (owner 2027-01-01): the group is the bin, so it prints twice the size of the number and sits as low as the printer reaches
+    // B17 (owner 2027-01-01): the group is the bin, so it prints half as big again as the number and sits as low as the printer reaches
     var mark = label.group ? ascii(String(label.group)) : '', G = mark ? (lines.length > 1 ? 9 : 10) : 0, low = 3.1;
     var bottom = dot(low + Math.max(G, L.num) * 0.72 + 0.9), top = label.big && lines.length ? dot(21.8) : dot(lines.length ? last - size * 0.22 - 0.5 : H - TOP), left = dot((W - b.width * X) / 2);
     ops.push('q 0 1 -1 0 ' + f2(x0 + L.w) + ' ' + f2(y0) + ' cm');
