@@ -3378,7 +3378,9 @@ function workPurchase(pid, p) {
 // what prints under the bars: the number, then the group (Y4)
 function groupMark(it) { return it.grp == null ? '' : C.groupCode(it.grp); }
 function stickerNo(it) { var g = groupMark(it); return pad7(it.num) + (g ? '-' + g : ''); }
-function labelFor(it) { return { num: it.num, text: it.title, group: groupMark(it) }; }
+// B15 (owner 2027-01-01): above the bars, a graded card with a cert says what its slab says, "PSA - 12345667"; anything else its title
+function stickerText(it) { var c = it.kind === 'graded' ? String(it.cert || '').trim() : ''; return c ? (String(it.grader || '').trim() || 'Cert') + ' - ' + c : it.title; }
+function labelFor(it) { return { num: it.num, text: stickerText(it), group: groupMark(it) }; }
 function rebuild() {
   var pc = {}, changedP = {}, anyP = false, pids = Object.keys(S.purchases), live = 0;
   var pend = (S.packed && S.packed.pending) || null, pendS = (S.packed && S.packed.pendingS) || null;     // Z5: a packing that was cut short
@@ -4033,7 +4035,7 @@ function fillNames() {
   });
 }
 function sticker(it, big) {
-  return html`<div class="sticker ${big ? 'big' : ''}"><div class="t">${it.title}</div>${raw(C.barcodeSvg(pad7(it.num), 40))}<div class="n">${stickerNo(it)}</div></div>`;
+  return html`<div class="sticker ${big ? 'big' : ''}"><div class="t">${stickerText(it)}</div>${raw(C.barcodeSvg(pad7(it.num), 40))}<div class="n">${stickerNo(it)}</div></div>`;
 }
 function rline(label, cents, cls) { return html`<div class="rl ${cls || ''}"><span>${label}</span><span class="d"></span><span>${money(cents)}</span></div>`; }
 function opt(value, label, cur) { return html`<option value="${value}" ${raw(String(cur) === String(value) ? 'selected' : '')}>${label}</option>`; }
