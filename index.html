@@ -854,6 +854,9 @@ html.gated body > *:not(.gate) { visibility: hidden; }
 .lib-new span { display: grid; gap: 3px; border: 1px solid var(--laser); border-radius: 8px; padding: 9px 13px; font-size: 13px; color: var(--ink-2); } .lib-new b { font: 700 19px/1 var(--display); color: var(--laser); }
 .lib-full { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .lib-fresh { font: 700 20px/1.25 var(--display); color: var(--on-laser); background: var(--laser); border-radius: 8px; padding: 12px 16px; }
+.lb-pile { padding: 14px 16px; border-bottom: 1px solid var(--rule); display: grid; gap: 10px; } .lb-pile[hidden] { display: none; }
+.lb-pile form { display: flex; gap: 8px; } .lb-pile input { flex: 1; min-width: 0; font: 500 20px/1.1 var(--font); background: var(--table); color: var(--ink); border: 2px solid var(--edge); border-radius: 8px; padding: 11px 13px; } .lb-pile input:focus { border-color: var(--laser); outline: none; }
+#lb-said p { font-size: 16px; } .lb-n { font: 700 24px/1 var(--display); color: var(--ink-2); margin-right: 8px; } .lb-g { font: 800 30px/1 var(--display); color: var(--laser); margin-right: 8px; }
 </style>
 </head>
 <body>
@@ -1943,6 +1946,12 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
   }
   function spotName(g, box, n) { return 'G' + g + '-' + box + n; }
   function spotWords(v) { var s = parseSpot(v); return s ? 'G' + s.g + ', box ' + s.box + ', spot ' + s.n : String(v || ''); }
+  /* B18 (2027-01-02): what a scan of a slab says. PSA's square code holds a web address with the cert in it, the older striped one the
+     cert alone, sometimes with zeros in front. Gives the figures to look for, longest run first. */
+  function certsOfScan(v) {
+    var t = String(v == null ? '' : v), m = /cert\/(?:[a-z]+\/)?0*(\d{5,10})/i.exec(t), runs = (t.match(/\d{4,14}/g) || []).sort(function (a, b) { return b.length - a.length; }).map(function (x) { return x.replace(/^0+/, ''); });
+    return (m ? [m[1]] : []).concat(runs).filter(Boolean);
+  }
   function firstSpot(g, size, isTaken) {
     for (var b = 1; b <= 702; b++) { var box = boxLetter(b); for (var n = 1; n <= size; n++) { var s = spotName(g, box, n); if (!isTaken(s)) return s; } }
     return '';
@@ -3304,7 +3313,7 @@ window.__SITE__ = {"url":"https://oosmkalrlpshklcnzzkj.supabase.co","key":"sb_pu
     liveItems: liveItems, extrasOf: extrasOf, costPurchase: costPurchase, receiptTotal: receiptTotal, purchaseState: purchaseState,
     pad7: pad7, parseNumber: parseNumber, issueNumbers: issueNumbers,
     code128Values: code128Values, code128Bars: code128Bars, barcodeSvg: barcodeSvg, C128: C128, dataMatrix: dataMatrix, dmCodewords: dmCodewords,
-    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, boxLetter: boxLetter, boxIndex: boxIndex, parseSpot: parseSpot, spotName: spotName, spotWords: spotWords, firstSpot: firstSpot, seenBefore: seenBefore, psaCard: psaCard, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
+    LEAGUES: LEAGUES, PRICE_BANDS: PRICE_BANDS, LEAGUE_SPORT: LEAGUE_SPORT, leagueOfSport: leagueOfSport, leagueOfTitle: leagueOfTitle, readPlayers: readPlayers, sportOfTitle: sportOfTitle, boxLetter: boxLetter, boxIndex: boxIndex, parseSpot: parseSpot, spotName: spotName, spotWords: spotWords, firstSpot: firstSpot, certsOfScan: certsOfScan, seenBefore: seenBefore, psaCard: psaCard, bandOf: bandOf, groupNo: groupNo, groupInfo: groupInfo, cardGroup: cardGroup, groupCode: groupCode,
     KIND_LABEL: KIND_LABEL, STATUS_LABEL: STATUS_LABEL, itemTitle: itemTitle,
     LAYOUTS: LAYOUTS, labelsPdf: labelsPdf, ascii: ascii, fit: fit, wrap2: wrap2, wrapLines: wrapLines, textWidth: textWidth,
     scanKey: scanKey, trackingKey: trackingKey, trackingMatches: trackingMatches, looksLikeTracking: looksLikeTracking,
@@ -4178,7 +4187,7 @@ var App = {
       if (e.key === 'Escape' && Modal.el && !Modal.busy) { Modal.close(); return; }
       // a scanner types digits wherever the cursor is: catch them when no box has focus
       var t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-      if (!typing && !Modal.el && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { var q = $('#scan-main') || $('#lib-in') || $('#rc-in') || ($('#sv-scan') && !$('#sv-scan').hidden ? $('#sl-in') : null) || ($('#lv-scan') && !$('#lv-scan').hidden ? $('#ls-in') : null) || $('#quick-in'); if (q && !q.disabled) q.focus(); }
+      if (!typing && !Modal.el && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { var q = $('#scan-main') || $('#lib-in') || ($('#lb-pile') && !$('#lb-pile').hidden ? $('#lb-slab') : null) || $('#rc-in') || ($('#sv-scan') && !$('#sv-scan').hidden ? $('#sl-in') : null) || ($('#lv-scan') && !$('#lv-scan').hidden ? $('#ls-in') : null) || $('#quick-in'); if (q && !q.disabled) q.focus(); }
     });
     $('#quick').addEventListener('submit', function (e) { e.preventDefault(); var inp = $('#quick-in'); if (lookup(inp.value)) inp.value = ''; else inp.select(); });
     App.go();
@@ -6581,7 +6590,26 @@ ACT['mv-add'] = function () {
    ========================================================================== */
 
 /* ---------------------------------------------------------------- labels */
+/* B18: stickers in the order the slabs are stacked. Scan each slab's own code, and the file comes out in that order, so nobody has to
+   hunt for the slab that goes with a sticker. The list is kept on this computer until it is printed. */
+var PILE_KEY = 'tracker.pile';
+function savePile(ids) { try { localStorage.setItem(PILE_KEY, JSON.stringify(ids)); } catch (e) { /* lasts until the page closes */ } }
+function readPile() { try { var a = JSON.parse(localStorage.getItem(PILE_KEY) || '[]'); return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }) : []; } catch (e) { return []; } }
+function cardOfSlab(text) {
+  var certs = C.certsOfScan(text), t = String(text || '').trim(), by = {}, i;
+  if (!t) throw userError('Scan the code on the slab, or type its cert number.');
+  S.items.forEach(function (it) { if (it.cert && it.num && it.status !== 'void') { var k = String(it.cert).replace(/^0+/, ''); (by[k] = by[k] || []).push(it); } });
+  for (i = 0; i < certs.length; i++) if (by[certs[i]]) return by[certs[i]][0];
+  var n = C.parseNumber(t), hit = n && /^0|g\d/i.test(t) ? S.byNum[n] : null; if (hit && !hit.retired) return hit.item;
+  if (/^\d{4,6}$/.test(t)) {      // typed by hand: the last figures of the cert are enough when only one card ends that way
+    var ends = Object.keys(by).filter(function (k) { return k.slice(-t.length) === t; });
+    if (ends.length === 1) return by[ends[0]][0];
+    if (ends.length) throw userError(ends.length + ' slabs end in ' + t + '. Type the whole cert number.');
+  }
+  throw userError('No card on file has cert ' + (certs[0] || t) + '. Put that slab to the side.');
+}
 VIEWS.labels = {
+  scan: false, pile: readPile(), said: null, bin: 0,
   pick: null,          // item ids handed over from another screen
   all: false,          // false = never printed, system numbers only; true = every numbered item
   sel: null, layout: labelStock(), startAt: 1,
@@ -6589,12 +6617,14 @@ VIEWS.labels = {
     var self = this;
     if (this.pick) { this.sel = {}; this.pick.forEach(function (id) { self.sel[id] = true; }); this.pick = null; }
     else { this.sel = null; this.all = false; }
+    this.scan = false; this.bin = 0; this.said = null;
     el.innerHTML = html`<div class="vh"><div><h1>Labels</h1><p class="sub">Tick the items, download the label file, and print it at actual size. Each label carries the barcode, its number, its spot in the library (like G22-B14: bin G22, box B, spot 14) and a short description. The site picks the spot when you download the file. Cost never prints.</p></div></div>
       <div class="side">
         <div class="panel"><div class="ph"><div class="seg" role="group" aria-label="Which items">
             <button type="button" data-act="labels-mode" data-v="queue" aria-pressed="${tf(!this.all)}">Not printed yet</button>
-            <button type="button" data-act="labels-mode" data-v="all" aria-pressed="${tf(this.all)}">All numbered items</button></div>
-          <span class="muted small" id="lb-count"></span></div><div class="pb flush scroll-x" id="lb-list"></div></div>
+            <button type="button" data-act="labels-mode" data-v="all" aria-pressed="${tf(this.all)}">All numbered items</button>
+            <button type="button" data-act="labels-mode" data-v="scan" aria-pressed="false">Scan slabs in order</button></div>
+          <select id="lb-bin" aria-label="Bin" style="width:auto"></select><span class="muted small" id="lb-count"></span></div><div class="lb-pile" id="lb-pile" hidden><form data-form="pile"><input id="lb-slab" autocomplete="off" placeholder="Scan the code on the slab" aria-label="Slab code or cert number"><button class="btn pri" type="submit">Add</button></form><div id="lb-said" role="status"></div></div><div class="pb flush scroll-x" id="lb-list"></div></div>
         <div class="stack">
           <div class="panel"><div class="ph"><h2>Print</h2></div><div class="pb" style="display:grid;gap:12px">
             <label class="f"><span>Label stock</span><select id="lb-layout">${stockKeys().map(function (k) { return opt(k, C.LAYOUTS[k].name, self.layout); })}</select></label>
@@ -6604,9 +6634,21 @@ VIEWS.labels = {
           <div class="panel"><div class="ph"><h2>Preview</h2></div><div class="pb"><div class="stickers" id="lb-prev"></div></div></div>
         </div>
       </div>`.s;
+    el.onsubmit = function (e) {
+      if (e.target.getAttribute('data-form') !== 'pile') return;
+      e.preventDefault();
+      var inp = $('#lb-slab'), text = inp.value; inp.value = '';
+      try {
+        var it = cardOfSlab(text), at = self.pile.indexOf(it.id);
+        if (at >= 0) self.said = { bad: true, text: 'That slab is already number ' + (at + 1) + ' in this pile.' };
+        else { self.pile.push(it.id); self.sel[it.id] = true; savePile(self.pile); self.said = { it: it, n: self.pile.length }; }
+      } catch (err) { self.said = { bad: true, text: err && err.userMsg ? err.userMsg : Store.explain(err) }; }
+      self.update(); inp.focus();
+    };
     el.onchange = function (e) {
       var t = e.target;
-      if (t.id === 'lb-layout') setLabelStock(t.value);
+      if (t.id === 'lb-bin') { self.bin = +t.value; self.sel = null; }
+      else if (t.id === 'lb-layout') setLabelStock(t.value);
       else if (t.id === 'lb-start') { var n = parseInt(t.value, 10); self.startAt = n >= 1 && n <= 30 ? n : 1; t.value = self.startAt; }
       else if (t.id === 'lb-all') { var on = t.checked; self.rows().forEach(function (r) { if (on) self.sel[r.id] = true; else delete self.sel[r.id]; }); }
       else if (t.classList.contains('lb-on')) { if (t.checked) self.sel[t.getAttribute('data-iid')] = true; else delete self.sel[t.getAttribute('data-iid')]; }
@@ -6615,6 +6657,11 @@ VIEWS.labels = {
     this.update();
   },
   rows: function () {
+    if (this.scan) return this.pile.map(function (id) { return S.itemById[id]; }).filter(function (it) { return it && it.num && it.status !== 'void'; });
+    var bin = this.bin; if (bin) return this.pool().filter(function (it) { return it.grp === bin; });
+    return this.pool();
+  },
+  pool: function () {
     var all = this.all, roll = cfg().rollStart, sel = this.sel || {};
     return S.items.filter(function (it) { return it.num && it.status !== 'void' && (all || sel[it.id] || (!it.lab && it.num < roll)); })
       .sort(function (a, b) { return a.num - b.num; });
@@ -6624,12 +6671,17 @@ VIEWS.labels = {
     if (!this.sel) { this.sel = {}; rows.forEach(function (r) { self.sel[r.id] = true; }); }
     var live = {}; rows.forEach(function (r) { if (self.sel[r.id]) live[r.id] = true; }); this.sel = live;
     var chosen = rows.filter(function (r) { return live[r.id]; });
-    $('#lb-count').textContent = chosen.length + ' of ' + rows.length + ' ticked';
-    $('#lb-list').innerHTML = (rows.length ? html`<table class="tbl"><thead><tr><th style="width:40px"><input type="checkbox" id="lb-all" aria-label="Tick all" ${raw(chosen.length === rows.length ? 'checked' : '')} style="width:18px;height:18px"></th><th>Number</th><th>Item</th><th>Spot</th><th>Printed</th></tr></thead>
-      <tbody>${rows.slice(0, 100).map(function (it) {
-        return html`<tr><td><input type="checkbox" class="lb-on" data-iid="${it.id}" aria-label="Print ${pad7(it.num)}" ${raw(live[it.id] ? 'checked' : '')} style="width:18px;height:18px"></td>
+    $('#lb-count').textContent = this.scan ? plural(rows.length, 'slab') + ' in the pile' : chosen.length + ' of ' + rows.length + ' ticked';
+    var pick = $('#lb-bin'), per = {}; pick.hidden = this.scan;
+    if (!this.scan) { this.pool().forEach(function (it) { if (it.grp) per[it.grp] = (per[it.grp] || 0) + 1; }); if (this.bin && !per[this.bin]) per[this.bin] = 0; pick.innerHTML = html`<option value="0">All bins</option>${Object.keys(per).map(Number).sort(function (a, b) { return a - b; }).map(function (g) { return html`<option value="${g}" ${raw(self.bin === g ? 'selected' : '')}>G${g} (${per[g]})</option>`; })}`.s; }
+    $('#lb-pile').hidden = !this.scan;
+    if (this.scan) { var sd = this.said; $('#lb-said').innerHTML = (!sd ? html`<p class="muted">Take a stack of slabs. Scan them from the top down, and keep them in that order. The stickers come out in the same order.</p>` : sd.bad ? html`<p class="neg">${sd.text}</p>` : html`<p><b class="lb-n">${sd.n}</b> <b class="lb-g">${groupMark(sd.it)}</b> ${sd.it.title}</p>`).s; }
+    var show = this.scan ? rows.slice().reverse() : rows;
+    $('#lb-list').innerHTML = (rows.length ? html`<table class="tbl"><thead><tr><th style="width:40px"><input ${raw(this.scan ? 'hidden' : '')} type="checkbox" id="lb-all" aria-label="Tick all" ${raw(chosen.length === rows.length ? 'checked' : '')} style="width:18px;height:18px"></th><th>Number</th><th>Item</th><th>Spot</th><th>Printed</th></tr></thead>
+      <tbody>${show.slice(0, 100).map(function (it, k) {
+        return html`<tr><td>${self.scan ? html`<b>${rows.length - k}</b> <button type="button" class="linkish" data-act="lb-off" data-iid="${it.id}" aria-label="Take ${pad7(it.num)} off the pile">Remove</button>` : ''}<input ${raw(self.scan ? 'hidden' : '')} type="checkbox" class="lb-on" data-iid="${it.id}" aria-label="Print ${pad7(it.num)}" ${raw(live[it.id] ? 'checked' : '')} style="width:18px;height:18px"></td>
           <td><span class="no">${pad7(it.num)}</span></td><td><a href="#i-${it.id}">${it.title}</a></td><td class="nowrap" title="${it.grp ? C.groupInfo(it.grp).text : ''}">${spotOnSticker(it) || groupMark(it)}</td><td class="muted small">${it.lab ? C.fmtDate(it.lab.slice(0, 10)) : 'Not yet'}</td></tr>`;
-      })}</tbody></table>${rows.length > 100 ? html`<div class="empty">Showing the first 100 of ${rows.length.toLocaleString('en-US')}. All ${chosen.length.toLocaleString('en-US')} ticked labels go in the file. To print one order at a time, open the purchase and press Print labels.</div>` : ''}` : html`<div class="empty"><b>Nothing waiting to print</b><span>${this.all ? 'No item has a number yet.' : 'Every system number has had its label printed. Switch to All numbered items to reprint one.'}</span></div>`).s;
+      })}</tbody></table>${rows.length > 100 ? html`<div class="empty">Showing the first 100 of ${rows.length.toLocaleString('en-US')}. All ${chosen.length.toLocaleString('en-US')} ticked labels go in the file. To print one order at a time, open the purchase and press Print labels.</div>` : ''}` : html`<div class="empty"><b>${this.scan ? 'The pile is empty' : 'Nothing waiting to print'}</b><span>${this.scan ? 'Scan the first slab.' : this.all ? 'No item has a number yet.' : 'Every system number has had its label printed. Switch to All numbered items to reprint one.'}</span></div>`).s;
     var sheet = this.layout === 'sheet30';
     $('#lb-start-wrap').hidden = !sheet;
     var small = (C.LAYOUTS[this.layout] || {}).kind === 'dm';
@@ -6645,11 +6697,12 @@ VIEWS.labels = {
   }
 };
 ACT['labels-mode'] = function (el) {
-  var v = VIEWS.labels; v.all = el.getAttribute('data-v') === 'all';
-  if (!v.all) v.sel = null;
-  $$('[data-act="labels-mode"]').forEach(function (b) { b.setAttribute('aria-pressed', tf((b.getAttribute('data-v') === 'all') === v.all)); });
-  v.update();
+  var v = VIEWS.labels, to = el.getAttribute('data-v'), was = v.scan; v.all = to === 'all'; v.scan = to === 'scan'; v.said = null;
+  if (!v.all || was) v.sel = null;
+  $$('[data-act="labels-mode"]').forEach(function (b) { b.setAttribute('aria-pressed', tf(b.getAttribute('data-v') === to)); });
+  v.update(); if (v.scan) $('#lb-slab').focus();
 };
+ACT['lb-off'] = function (el) { var v = VIEWS.labels, id = el.getAttribute('data-iid'); v.pile = v.pile.filter(function (x) { return x !== id; }); savePile(v.pile); v.said = null; v.update(); $('#lb-slab').focus(); };
 ACT['labels-save'] = async function (btn) {
   var v = VIEWS.labels, rows = v.rows().filter(function (r) { return v.sel[r.id]; });
   if (!rows.length || btn.disabled) return;
@@ -6669,6 +6722,7 @@ ACT['labels-save'] = async function (btn) {
       for (var i = 0; i < pids.length; i++) await Store.patchPurchase(pids[i], { items: byP[pids[i]] });
     }
     toast('Label file saved. ' + plural(rows.length, 'label') + ' marked as printed.');
+    if (v.scan) { v.pile = []; savePile([]); v.sel = {}; v.said = null; }
     tellNewBoxes(had);
   } catch (e) { toast(e && e.userMsg ? e.userMsg : Store.explain(e), { bad: true }); }
   finally { if (btn.isConnected) VIEWS.labels.update(); }
