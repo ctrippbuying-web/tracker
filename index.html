@@ -850,6 +850,10 @@ html.gated body > *:not(.gate) { visibility: hidden; }
 .lib-card .t2 { display: block; margin-top: 2px; }
 .lib-cells > .h { border: 1px solid var(--laser); color: var(--ink); }
 .lib-at .t2 { display: block; font: 400 12px/1.2 var(--font); color: var(--ink-2); margin-top: 3px; }
+.lib-new { display: flex; flex-wrap: wrap; gap: 8px; }
+.lib-new span { display: grid; gap: 3px; border: 1px solid var(--laser); border-radius: 8px; padding: 9px 13px; font-size: 13px; color: var(--ink-2); } .lib-new b { font: 700 19px/1 var(--display); color: var(--laser); }
+.lib-full { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.lib-fresh { font: 700 20px/1.25 var(--display); color: var(--on-laser); background: var(--laser); border-radius: 8px; padding: 12px 16px; }
 </style>
 </head>
 <body>
@@ -866,7 +870,7 @@ html.gated body > *:not(.gate) { visibility: hidden; }
     <a href="#home" data-tab="home">Scan</a>
     <a href="#receive" data-tab="receive">Receive</a>
     <a href="#labels" data-tab="labels">Labels<span class="cnt" id="cnt-labels" hidden></span></a>
-    <a href="#library" data-tab="library">Library</a>
+    <a href="#library" data-tab="library">Library<span class="cnt" id="cnt-boxes" hidden></span></a>
     <a href="#sales" data-tab="sales">Sales</a>
     <a href="#overview" data-tab="overview">Overview</a>
     <a href="#more" data-tab="more">More</a>
@@ -3645,7 +3649,7 @@ var Store = (function () {
     unsubs.push(db.doc('meta/config').onSnapshot(function (d) { S.config = d.exists ? d.data() : null; App.dataChanged(); }, function () {}));
     unsubs.push(db.doc('meta/packed').onSnapshot(function (d) { S.packed = d.exists ? d.data() : null; App.dataChanged(); }, function () {}));
     unsubs.push(db.doc('meta/numbering').onSnapshot(function (d) {
-      if (d.exists) { var n = d.data() || {}; S.numbering = { next: n.next > 0 ? n.next : 1, nextPurchase: n.nextPurchase > 0 ? n.nextPurchase : 1 }; App.dataChanged(); }
+      if (d.exists) { var n = d.data() || {}; S.numbering = { next: n.next > 0 ? n.next : 1, nextPurchase: n.nextPurchase > 0 ? n.nextPurchase : 1, boxes: n.boxes || {} }; App.dataChanged(); }
     }, function () {}));
   }
   function reconnect() { unsubs.forEach(function (u) { try { u(); } catch (e) {} }); unsubs = []; S.ready = false; startShared(); App.dataChanged(); }
@@ -3889,7 +3893,7 @@ var Store = (function () {
      and state.nextPurchase; if it throws, nothing is written. */
   async function numbering(fn) {
     var floor = S.plan && S.plan.floor > 0 && S.plan.floor < cfg().rollStart ? S.plan.floor : 0;   // B12: never below the floor of the file that comes with this page
-    if (!db) { var ls = clone(local.numbering); if (ls.next < floor) ls.next = floor; ls.spots = ls.spots || {}; var lo = fn(ls); local.numbering = ls; publishLocal(); return lo; }
+    if (!db) { var ls = clone(local.numbering); if (ls.next < floor) ls.next = floor; ls.spots = ls.spots || {}; ls.boxes = ls.boxes || {}; var lo = fn(ls); local.numbering = ls; publishLocal(); return lo; }
     var ref = db.doc('meta/numbering'), got = false;
     for (var i = 0; i < 10 && !got; i++) {
       var r = await call(function () { return ref.acquire({ holder: HOLDER, ttlMs: 8000 }); });
@@ -3904,10 +3908,11 @@ var Store = (function () {
       var cur = snap.exists ? (snap.data() || {}) : {};
       var st = { next: cur.next > 0 ? cur.next : 1, nextPurchase: cur.nextPurchase > 0 ? cur.nextPurchase : 1 };
       if (st.next < floor) st.next = floor;
+      st.boxes = cur.boxes && typeof cur.boxes === 'object' ? clone(cur.boxes) : {};      // H7: the last box started in each bin
       st.spots = cur.spots && typeof cur.spots === 'object' ? clone(cur.spots) : {};      // H2: library spots given out in the last minutes
       var out = fn(st);
-      await call(function () { return ref.set({ next: st.next, nextPurchase: st.nextPurchase, spots: st.spots, at: nowIso() }); });
-      S.numbering = { next: st.next, nextPurchase: st.nextPurchase };
+      await call(function () { return ref.set({ next: st.next, nextPurchase: st.nextPurchase, spots: st.spots, boxes: st.boxes, at: nowIso() }); });
+      S.numbering = { next: st.next, nextPurchase: st.nextPurchase, boxes: st.boxes };
       return out;
     } finally {
       try { await ref.acquire({ holder: HOLDER, ttlMs: 1000 }); } catch (e) { /* the lease runs out by itself */ }
@@ -4219,6 +4224,7 @@ var App = {
       if (t === 'home' && S.role === 'curator' && a.getAttribute('href') !== '#lists') { a.setAttribute('href', '#lists'); a.lastChild.textContent = 'Scan to CSV'; }
     });
     $('#quick').hidden = !!tabs;      // the search box leads to item pages, which only the master opens
+    var cb = $('#cnt-boxes'), nbx = cb && mayStore() && S.ready ? boxesToMake().length : 0; if (cb) { cb.textContent = nbx || ''; cb.hidden = !nbx; cb.title = nbx ? plural(nbx, 'new box', 'new boxes') + ' to make' : ''; }
     var c = $('#cnt-labels'); if (c) { c.textContent = S.stats.toPrint || ''; c.hidden = !S.stats.toPrint; }
     var who = $('#who');
     who.className = 'who ' + (S.mode === 'shared' && !S.dead ? 'live' : 'off');
@@ -5315,6 +5321,7 @@ function printedNow(it, now) { var k = spotOnSticker(it), f = { lab: now }; if (
 async function saveLabels(list) {
   list = list.filter(function (it) { return it.num; });
   if (!list.length) return false;
+  var had = boxNames();
   if (!await planSpots(list)) { askBoxSize(function () { saveLabels(list.map(freshItem)).then(function (ok) { if (ok) toast('Label file saved: ' + plural(list.length, 'label') + '.'); }, function (e) { toast(e && e.userMsg ? e.userMsg : Store.explain(e), { bad: true }); }); }); return false; }
   list = list.map(freshItem);
   var layout = VIEWS.labels.layout, nums = list.map(function (it) { return it.num; });
@@ -5329,6 +5336,7 @@ async function saveLabels(list) {
     for (var i = 0; i < pids.length; i++) await Store.patchPurchase(pids[i], { items: byP[pids[i]] });
   }
   Work.add('labels', list.length);
+  tellNewBoxes(had);
   return true;
 }
 
@@ -6647,6 +6655,7 @@ ACT['labels-save'] = async function (btn) {
   if (!rows.length || btn.disabled) return;
   btn.disabled = true;
   try {
+    var had = boxNames();
     if (!await planSpots(rows)) { askBoxSize(function () { var b = $('#lb-save'); if (b) ACT['labels-save'](b); }); return; }
     rows = rows.map(freshItem);
     var bytes = C.labelsPdf(rows.map(labelFor), v.layout, v.layout === 'sheet30' ? v.startAt : 1);
@@ -6660,6 +6669,7 @@ ACT['labels-save'] = async function (btn) {
       for (var i = 0; i < pids.length; i++) await Store.patchPurchase(pids[i], { items: byP[pids[i]] });
     }
     toast('Label file saved. ' + plural(rows.length, 'label') + ' marked as printed.');
+    tellNewBoxes(had);
   } catch (e) { toast(e && e.userMsg ? e.userMsg : Store.explain(e), { bad: true }); }
   finally { if (btn.isConnected) VIEWS.labels.update(); }
 };
@@ -7402,6 +7412,9 @@ ACT['up-labels'] = function () { var v = VIEWS.upload; if (!v.done) return; VIEW
       and the last ten minutes of spots given out are kept beside the numbers, so two people scanning at once never get the same one.
    H6 Printing a sticker picks the card's spot and prints it. The spot is kept in `spot` (what the sticker says) and held for the card
       until it is put away, sold or taken out. Put away sends a card to the spot on its sticker while that spot is open.
+   H7 (owner 2027-01-02, "how are you going to alert when to make a new box"): a box counts as made once a card was scanned into it. A box that
+      cards are heading for and that is not made yet is on the list of boxes to make: after printing, on this screen, on the tab, and
+      in big letters when its first card is scanned in. A bin with five open spots or fewer says so ahead of time.
    H3 Take out: scan a card and say where it is going. Its spot is open from then on. A card scanned into a stream has left too.
    H4 A card that comes back is put away like a new one: the first open spot, which may not be its old one.
    H5 Every login can look a card up. Only a master or intake login moves cards, because the database lets only them change cards. */
@@ -7436,6 +7449,30 @@ function leftSince(it) { var b = S.backs && S.backs[it.id]; return b && b.at > S
 function cardLink(it, text) { return mayOpen('i') ? html`<a href="#i-${it.id}">${text}</a>` : text; }
 function atHome(it) { return libState().spot[it.loc] === it; }
 function isPlanned(it) { return !it.loc && !!it.spot && libState().plan[it.spot] === it; }
+function boxName(g, i) { return 'G' + g + '-' + C.boxLetter(i); }
+function boxesMade(g) { var b = libState().bins[g], kept = S.numbering.boxes && S.numbering.boxes[g]; return Math.max(kept > 0 ? kept : 0, b && b.last ? Math.floor((b.last - 1) / 1000) + 1 : 0); }
+function boxesToMake() {
+  var st = libState(), want = {}, list = [];
+  Object.keys(st.plan).forEach(function (k) { var p = C.parseSpot(k), i = C.boxIndex(p.box), w = want[p.g] || (want[p.g] = { top: 0, n: {} }); w.top = Math.max(w.top, i); w.n[i] = (w.n[i] || 0) + 1; });
+  Object.keys(want).map(Number).sort(function (a, b) { return a - b; }).forEach(function (g) { for (var i = boxesMade(g) + 1; i <= want[g].top; i++) list.push({ g: g, i: i, name: boxName(g, i), n: want[g].n[i] || 0 }); });
+  return list;
+}
+function boxesNearlyFull() {      // bins whose boxes, made or about to be, have five open spots or fewer
+  var st = libState(), use = {}, top = {}, out = [];
+  [st.spot, st.plan].forEach(function (m) { Object.keys(m).forEach(function (k) { var p = C.parseSpot(k), i = C.boxIndex(p.box); top[p.g] = Math.max(top[p.g] || 0, i); if (p.n <= boxSize(p.g)) use[p.g] = (use[p.g] || 0) + 1; }); });
+  Object.keys(top).map(Number).sort(function (a, b) { return a - b; }).forEach(function (g) { var t = Math.max(top[g], boxesMade(g)), left = t * boxSize(g) - (use[g] || 0); if (left <= 5) out.push({ g: g, left: Math.max(0, left), next: boxName(g, t + 1) }); });
+  return out;
+}
+function boxTags(list) { return Store.saveFile('box-tags.pdf', C.labelsPdf(list.map(function (b) { return { tag: b.name, text: C.groupInfo(b.g).text }; }), 'dymo30333', 1)); }
+function boxList(list) { return html`<div class="lib-new">${list.slice(0, 60).map(function (b) { return html`<span title="${C.groupInfo(b.g).text}"><b>${b.name}</b>${plural(b.n, 'card')}</span>`; })}${list.length > 60 ? html`<span>and ${list.length - 60} more</span>` : ''}</div>`; }
+// after a label file is made: which boxes its cards need that are not on the shelf yet
+function tellNewBoxes(had) {
+  var list = boxesToMake().filter(function (b) { return !had[b.name]; }); if (!list.length || Modal.el) return;
+  Modal.open({ title: list.length === 1 ? 'You need 1 new box' : 'You need ' + list.length + ' new boxes', ok: 'Download box tags',
+    body: html`<p>The stickers you just made send cards to ${list.length === 1 ? 'a box that is' : 'boxes that are'} not on the shelf yet. Put a tag on ${list.length === 1 ? 'an empty box' : 'each empty box'} before you put the cards away.</p>${boxList(list)}<p class="small muted">This list stays under Library until the first card is scanned into each box.</p>`,
+    submit: async function () { await boxTags(list); } });
+}
+function boxNames() { var o = {}; boxesToMake().forEach(function (b) { o[b.name] = true; }); return o; }
 // what a sticker printed now would say: where the card is, else the spot held for it
 function spotOnSticker(it) { return C.parseSpot(it.loc) && atHome(it) ? it.loc : isPlanned(it) ? it.spot : ''; }
 // where a card is, in words, for the big answer and the lists
@@ -7474,10 +7511,11 @@ async function putAway(it) {
   if (!it.grp) throw userError(pad7(it.num) + ' has no bin (G?). Open the card, fix its sport or price, and scan it again.');
   var now = C.parseSpot(it.loc);
   if (now && now.g === it.grp && atHome(it)) return { it: it, spot: it.loc, same: true };
-  var from = it.loc || '', spot = await Store.numbering(function (st) {
+  var made = boxesMade(it.grp), from = it.loc || '', spot = await Store.numbering(function (st) {
     var k = openSpot(it.grp, st.spots, it.id), t = Date.now();
     Object.keys(st.spots).forEach(function (x) { if (!(t - st.spots[x].t <= SPOT_MEMORY)) delete st.spots[x]; });
     st.spots[k] = { i: it.id, t: t - 1 };
+    made = Math.max(made, st.boxes[it.grp] || 0); st.boxes[it.grp] = Math.max(made, C.boxIndex(C.parseSpot(k).box));
     return k;
   });
   var old = C.parseSpot(it.spot) && it.spot !== spot ? it.spot : '';      // the sticker names a spot that is taken now: it needs a new one
@@ -7485,7 +7523,7 @@ async function putAway(it) {
     var f = {}, t = 'Arrived, put away in ' + spot; f[it.id] = { loc: spot, locAt: nowIso(), locBy: S.me || null, status: 'stock', arrived: C.today() }; if (old) f[it.id].lab = '';
     await Store.patchPurchase(it.pid, { items: f, history: arrivalLines([{ id: it.id, num: it.num, text: t }]), updatedAt: nowIso() });
   } else await setLoc(it, spot, old ? { lab: '' } : null);
-  return { it: it, spot: spot, from: from, old: old };
+  return { it: it, spot: spot, from: from, old: old, fresh: C.boxIndex(C.parseSpot(spot).box) > made };
 }
 function setLoc(it, loc, more) {
   var items = {}; items[it.id] = Object.assign({ loc: loc, locAt: nowIso(), locBy: S.me || null }, more);
@@ -7540,6 +7578,7 @@ VIEWS.library = {
         <div class="lib-say" id="lib-say" role="status" aria-live="assertive"></div>
       </section>
       <section class="panel" id="lib-found" hidden></section>
+      <section class="panel" id="lib-new" hidden></section>
       <section class="panel" id="lib-log" hidden></section>
       <section class="panel" id="lib-bins"></section>
       <section class="panel" id="lib-out"></section>
@@ -7576,7 +7615,7 @@ VIEWS.library = {
       try {
         var it = cardOfScan(text), prev = { loc: it.loc || '' };
         if (mode === 'in') {
-          var r = await putAway(it); self.hit = { kind: 'in', it: it, spot: r.spot, same: r.same, old: r.old };
+          var r = await putAway(it); self.hit = { kind: 'in', it: it, spot: r.spot, same: r.same, old: r.old, fresh: r.fresh };
           if (!r.same) self.log.unshift({ id: it.id, num: it.num, title: it.title, to: r.spot, kind: 'in', prev: prev });
         } else {
           if (it.status === 'void') throw userError(pad7(it.num) + ' was voided.');
@@ -7598,7 +7637,7 @@ VIEWS.library = {
     if (this.err) { el.innerHTML = html`<p class="neg" id="lib-err">${this.err}</p>`.s; return; }
     if (!h) { el.innerHTML = html`<p>${this.mode === 'find' ? 'Type a player, a cert or a number. You get the bin, the box and the spot.' : this.mode === 'in' ? 'Scan a card. The site picks the first open spot in its bin.' : 'Pick where it is going, then scan the card. Its spot opens up.'}</p>`.s; return; }
     var line = html`<p class="lib-card"><span class="no">${pad7(h.it.num)}</span> ${cardLink(h.it, stickerText(h.it))}${stickerText(h.it) !== h.it.title ? html`<span class="t2">${h.it.title}</span>` : ''}</p>`;
-    if (h.kind === 'in') el.innerHTML = html`<p class="lib-do">${h.same ? 'It already lives here' : 'Put it here'}</p>${big(C.parseSpot(h.spot))}${h.old ? html`<p class="neg">Its sticker says ${h.old}, which is taken now. Print it a new sticker: it is waiting under Labels.</p>` : ''}${line}`.s;
+    if (h.kind === 'in') el.innerHTML = html`${h.fresh ? html`<p class="lib-fresh">New box. Put tag ${'G' + C.parseSpot(h.spot).g + '-' + C.parseSpot(h.spot).box} on an empty box first.</p>` : ''}<p class="lib-do">${h.same ? 'It already lives here' : 'Put it here'}</p>${big(C.parseSpot(h.spot))}${h.old ? html`<p class="neg">Its sticker says ${h.old}, which is taken now. Print it a new sticker: it is waiting under Labels.</p>` : ''}${line}`.s;
     else if (h.kind === 'out') el.innerHTML = html`<p class="lib-do">Out: ${h.to}</p>${h.was ? html`<p><b>${h.was}</b> is open now. The next ${h.was.split('-')[0]} card you put away goes in the first open spot.</p>` : html`<p>It had no spot in the library.</p>`}${line}`.s;
     else { var it = S.byNum[h.it.num] ? S.byNum[h.it.num].item : h.it, w = whereIs(it); el.innerHTML = html`<p class="lib-do">${w.spot ? 'It is here' : w.plan ? 'It should be here' : 'It is not on the shelf'}</p>${w.spot ? big(w.spot) : w.plan ? html`${big(w.plan)}<p>${w.sub}</p>` : html`<p class="lib-else"><b>${w.at}</b>${w.sub ? html`<span>${w.sub}</span>` : ''}${it.loc && it.locAt && !it.sale ? html`<span>${whoHtml(it.locBy)}, ${fmtWhen(it.locAt)}</span>` : ''}</p>`}${line}`.s; if (typeof fillNames === 'function') fillNames(); }
   },
@@ -7616,6 +7655,8 @@ VIEWS.library = {
     if (!$('#lib-bins')) return;
     var st = libState(), self = this, gs = Object.keys(st.bins).map(Number).sort(function (a, b) { return a - b; });
     if (this.mode === 'find') { this.say(); this.found(); }
+    var nb = boxesToMake(), nf = boxesNearlyFull(), np = $('#lib-new'); np.hidden = !mayStore() || !(nb.length || nf.length);
+    np.innerHTML = html`${nb.length ? html`<div class="ph"><h2>Boxes to make: ${nb.length}</h2>${Store.canSave() ? html`<button type="button" class="btn sm pri" data-act="lib-newtags">Download their tags</button>` : ''}</div><div class="pb">${boxList(nb)}</div>` : ''}${nf.length ? html`<div class="ph"><h2>Almost full</h2></div><div class="pb"><ul class="lib-full">${nf.map(function (b) { return html`<li><b>G${b.g}</b> ${b.left ? 'has ' + plural(b.left, 'open spot') + ' left' : 'is full'}. The next box will be <b>${b.next}</b>.</li>`; })}</ul></div>` : ''}`.s;
     var lg = $('#lib-log'); lg.hidden = !this.log.length;
     lg.innerHTML = html`<div class="ph"><h2>Just now</h2>${this.log.length ? html`<button type="button" class="btn sm quiet" data-act="lib-undo">Undo the last one</button>` : ''}</div><div class="pb flush scroll-x"><table class="tbl"><tbody>${this.log.slice(0, 6).map(function (m) { return html`<tr><td class="lib-at ${m.kind === 'in' ? '' : 'off'}">${m.to}</td><td>${cardLink(m, m.title)}<span class="t2">${pad7(m.num)}${m.was ? ' · from ' + m.was : ''}</span></td><td>${m.kind === 'in' ? 'Put away' : 'Taken out'}</td></tr>`; })}</tbody></table></div>`.s;
     var homeN = gs.reduce(function (t, g) { return t + st.bins[g].home; }, 0);
@@ -7655,6 +7696,7 @@ ACT['lib-undo'] = function () {
 ACT['lib-size'] = async function () {
   try { await saveBoxSize($('#lib-slab').value, $('#lib-raw').value); toast('Box sizes saved.'); } catch (e) { toast(e && e.userMsg ? e.userMsg : Store.explain(e), { bad: true }); }
 };
+ACT['lib-newtags'] = async function (btn) { btn.disabled = true; try { await boxTags(boxesToMake()); } catch (e) { toast(Store.explain(e), { bad: true }); } finally { btn.disabled = false; } };
 ACT['lib-tags'] = async function (btn) {
   var st = libState(), tags = [];
   Object.keys(st.bins).map(Number).sort(function (a, b) { return a - b; }).forEach(function (g) {
