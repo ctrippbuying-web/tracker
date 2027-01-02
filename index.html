@@ -749,6 +749,10 @@ input.sl-cell:disabled { opacity: .6; }
 /* Y6: how the PSA lookup is going */
 .up-psa { color: var(--warn); margin-bottom: 10px; }
 
+/* D3: ticks on the purchases list, big enough for a thumb */
+.pf-tick { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: -8px 0 -8px -8px; cursor: pointer; }
+.pf-tick input { width: 18px; height: 18px; margin: 0; }
+
 
 /* The website's sign-in pages. Nothing of the tracker shows behind them. */
 html.gated body > *:not(.gate) { visibility: hidden; }
@@ -3620,6 +3624,17 @@ var Store = (function () {
     await call(function () { return db.doc('purchases/' + pid).delete(); });
     showNow(pid, null);
   }
+  /* D2: some cards of a purchase go for good and the rest stays. The record is read fresh first, so a teammate's change
+     made a moment ago is not written over, and then saved without those cards. */
+  async function dropItems(pid, iids, entry) {
+    var cut = function (doc) { iids.forEach(function (id) { delete doc.items[id]; }); doc.history = Object.assign(doc.history || {}, entry); return doc; };
+    if (!db) { cut(local.purchases[pid]); publishLocal(); return; }
+    var ref = db.doc('purchases/' + pid), now = await call(function () { return ref.get(); });
+    if (!now.exists) return;
+    var doc = cut(clone(now.data()));
+    await call(function () { return ref.set(doc); });
+    showNow(pid, doc);
+  }
   /* Rule A4: a sale is one record with parts beside it in the same collection. Its lots past the first LOT_PART
      live in "<sid>~l1", "~l2", ... and the lines of its stream file in "<sid>~f0", "~f1", ..., so a stream of a
      thousand auctions never outgrows what one record may hold. Each scan is still one small change to one record.
@@ -3866,7 +3881,7 @@ var Store = (function () {
     return 'That did not save. Check your connection and try again.';
   }
 
-  return { init: init, reconnect: reconnect, putPurchase: putPurchase, patchPurchase: patchPurchase, removePurchase: removePurchase, saveConfig: saveConfig,
+  return { init: init, reconnect: reconnect, putPurchase: putPurchase, patchPurchase: patchPurchase, removePurchase: removePurchase, dropItems: dropItems, saveConfig: saveConfig,
     putSale: putSale, patchSale: patchSale, removeSale: removeSale, setStream: setStream, packAway: packAway, finishPacking: finishPacking, archived: archived, putList: putList, patchList: patchList, removeList: removeList,
     numbering: numbering, canSave: canSave, saveFile: saveFile, resolveNames: resolveNames, explain: explain };
 })();
@@ -4058,7 +4073,7 @@ function parseHash() {
   return VIEWS[h] ? { name: h, arg: '' } : { name: 'home', arg: '' };
 }
 // the six tabs: the screens people need less often sit under More
-var TAB_OF = { s: 'sales', a: 'home', l: 'home', lists: 'home', upload: 'home', move: 'home', bulk: 'more', help: 'more', people: 'more', team: 'more', p: 'more', purchases: 'more', i: 'more', items: 'more', edit: 'more', buy: 'more', reports: 'more', activity: 'more', setup: 'more' };
+var TAB_OF = { s: 'sales', a: 'home', l: 'home', lists: 'home', upload: 'home', move: 'home', bulk: 'more', wipe: 'more', help: 'more', people: 'more', team: 'more', p: 'more', purchases: 'more', i: 'more', items: 'more', edit: 'more', buy: 'more', reports: 'more', activity: 'more', setup: 'more' };
 
 /* R1 (website): each login type opens only its own screens. The master, and anyone using the tracker inside Claude
    (no login type), opens every screen. The database refuses the same things on its side (site/schema.sql). */
@@ -4187,6 +4202,7 @@ function lookup(text) {
    Counts, orders on the way and the latest purchases are on Overview. */
 /* Icons are drawn in ink with one red stroke each, the way the mark has one red bar. 24 by 24, lines only. */
 var ICONS = {
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
   scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 8.5v1.5M11 8.5v1.5M13.5 8.5v1.5M16 8.5v1.5M8 14v1.5M11 14v1.5M13.5 14v1.5M16 14v1.5"/><path class="a" d="M2.5 12h19"/>',
   box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/><path class="a" d="M8 5.25l8 4.5v3.5"/>',
   label: '<rect x="2.75" y="6" width="18.5" height="12" rx="2"/><path d="M6.5 9.5v5M9 9.5v5M11.5 9.5v5M17.5 9.5v5"/><path class="a" d="M14.5 9.5v5"/>',
@@ -4282,7 +4298,7 @@ VIEWS.overview = {
 
     var recent = S.plist.slice(0, 6);
     $('#ov-recent').innerHTML = html`<div class="ph"><h2>Latest purchases</h2><div class="row"><a class="btn sm quiet" href="#purchases">See all</a><a class="btn sm pri" href="#buy">New purchase</a></div></div>
-      <div class="pb flush scroll-x">${recent.length ? html`<table class="tbl">${PURCHASE_HEAD}<tbody>${recent.map(purchaseRow)}</tbody></table>`
+      <div class="pb flush scroll-x">${recent.length ? html`<table class="tbl">${PURCHASE_HEAD}<tbody>${recent.map(function (P) { return purchaseRow(P); })}</tbody></table>`
         : html`<div class="empty"><b>No purchases yet</b><span>Record the first one and its items show up here.</span><a class="btn pri" href="#buy">New purchase</a></div>`}</div>`.s;
   }
 };
@@ -4297,6 +4313,7 @@ VIEWS.more = {
         ${job('move', 'Move cards', 'Scan a place, then the cards going there. Know where every card is.', '', 'shelf')}
         ${job('purchases', 'Purchases', 'Every receipt and order, with what was paid.', '', 'receipt')}
         ${job('items', 'Items', 'Every card, pack and lot, with its number and full cost.', '', 'cards')}
+        ${S.canWrite ? job('wipe', 'Delete a range', 'Remove many cards at once by their sticker numbers, like 12 to 60.', '', 'trash') : ''}
         ${job('reports', 'Reports', 'Where the money went, month by month.', '', 'chart')}
         ${job('activity', 'History', 'Who changed what, newest first.', '', 'clock')}
         ${job('setup', 'Setup', 'Numbering, pick lists, loading purchases and your data.', '', 'sliders')}
@@ -4310,28 +4327,59 @@ ACT.label = function (el) { openLabel(el.getAttribute('data-pid'), el.getAttribu
 
 /* ------------------------------------------------------------- purchases */
 var PURCHASE_HEAD = html`<thead><tr><th>No.</th><th class="hide-sm">Date</th><th class="hide-sm">Channel</th><th>Source</th><th class="num hide-sm">Items</th><th class="num">Paid</th><th>State</th></tr></thead>`;
-function purchaseRow(P) {
+function purchaseRow(P, tick) {
   var p = P.doc;
-  return html`<tr class="link" data-go="p-${P.id}"><td><a class="no" href="#p-${P.id}">${pno(p.no)}</a>${exChip(p)}<span class="t2 show-sm">${C.fmtDate(p.date)}</span></td><td class="hide-sm" style="white-space:nowrap">${C.fmtDate(p.date)}</td><td class="hide-sm">${channelLabel(p.channel)}</td>
+  return html`<tr class="link" data-go="p-${P.id}">${tick && tick.s ? tick : ''}<td><a class="no" href="#p-${P.id}">${pno(p.no)}</a>${exChip(p)}<span class="t2 show-sm">${C.fmtDate(p.date)}</span></td><td class="hide-sm" style="white-space:nowrap">${C.fmtDate(p.date)}</td><td class="hide-sm">${channelLabel(p.channel)}</td>
     <td>${p.source || 'Not recorded'}<span class="t2">${p.seller}</span></td><td class="num hide-sm">${P.cost.count}</td><td class="num">${money(P.cost.paid)}</td><td>${pchip(P.state)}</td></tr>`;
 }
 VIEWS.purchases = {
-  f: { q: '', channel: '', state: '' },
+  f: { q: '', channel: '', state: '' }, sel: {}, last: '', busy: false, done: null,
   mount: function (el) {
     var f = this.f, self = this;
-    el.innerHTML = html`<div class="vh"><div><h1>Purchases</h1><p class="sub">Every receipt and order, newest first.</p></div><a class="btn pri" href="#buy">New purchase</a></div>
+    this.sel = {}; this.last = '';
+    el.innerHTML = html`<div class="vh"><div><h1>Purchases</h1><p class="sub">Every receipt and order, newest first.${S.canWrite ? ' Tick the ones you want to delete.' : ''}</p></div><a class="btn pri" href="#buy">New purchase</a></div>
       <div class="panel"><div class="ph"><div class="row grow">
         <input type="search" id="pf-q" placeholder="Search seller, source or order number" aria-label="Search purchases" value="${f.q}" style="max-width:320px">
         <select id="pf-channel" aria-label="Channel" style="width:auto">${opt('', 'Online and in person', f.channel)}${opt('online', 'Online', f.channel)}${opt('person', 'In person', f.channel)}</select>
         <select id="pf-state" aria-label="State" style="width:auto">${opt('', 'Any state', f.state)}${opt('ordered', 'On the way', f.state)}${opt('partial', 'Partly arrived', f.state)}${opt('complete', 'Complete', f.state)}</select>
       </div><span class="muted small" id="pf-count"></span></div>
+      <div class="pb" id="pf-bar" hidden style="padding-bottom:0"></div>
       <div class="pb flush scroll-x" id="pf-body"></div></div>`.s;
-    el.oninput = el.onchange = function () { f.q = $('#pf-q').value; f.channel = $('#pf-channel').value; f.state = $('#pf-state').value; self.update(); };
+    // D3: ticks. Shift and a click ticks every purchase between this one and the last one ticked.
+    el.onclick = function (e) {
+      var t = e.target; if (!t.classList || !t.classList.contains('pf-on') || self.busy) return;
+      var all = $$('.pf-on', el), to = all.indexOf(t), from = e.shiftKey ? all.findIndex(function (x) { return x.getAttribute('data-pid') === self.last; }) : to; if (from < 0) from = to;
+      all.slice(Math.min(from, to), Math.max(from, to) + 1).forEach(function (x) { x.checked = t.checked; var id = x.getAttribute('data-pid'); if (t.checked) self.sel[id] = true; else delete self.sel[id]; });
+      self.last = t.getAttribute('data-pid'); self.done = null; self.bar();
+    };
+    el.oninput = el.onchange = function (e) {
+      if (self.busy || e.target.classList.contains('pf-on')) return;
+      if (e.target.id === 'pf-all') { var on = e.target.checked; self.shown.forEach(function (P) { if (on) self.sel[P.id] = true; else delete self.sel[P.id]; }); self.done = null; self.update(); return; }
+       f.q = $('#pf-q').value; f.channel = $('#pf-channel').value; f.state = $('#pf-state').value; self.update(); };
     this.update();
   },
+  redo: function () { if ($('#pf-body')) this.update(); },
+  // the ticked purchases, as a plan to delete: one with a card in a stream is kept whole
+  picked: function () {
+    var sel = this.sel, kept = [], take = S.plist.filter(function (P) { if (!sel[P.id]) return false; var hit = P.items.filter(function (it) { return it.sale; })[0]; if (hit) kept.push({ P: P, it: hit }); return !hit; });
+    var p = wipePlan(take.reduce(function (a, P) { return a.concat(P.items); }, []));
+    p.whole = take.map(function (P) { return P.id; }); p.kept = kept;      // also a purchase with nothing in it
+    return p;
+  },
+  bar: function () {
+    var box = $('#pf-bar'), n = Object.keys(this.sel).length, d = this.done, all = $('#pf-all'), sel = this.sel; if (!box) return;
+    if (all) { var k = this.shown.filter(function (P) { return sel[P.id]; }).length; all.checked = k > 0 && k === this.shown.length; all.indeterminate = k > 0 && k < this.shown.length; }
+    box.hidden = !n && !d;
+    if (d && !n) { box.innerHTML = wipeDone(d, 'pf-undo').s; return; }
+    if (!n) { box.innerHTML = ''; return; }
+    var p = this.picked(), w = p.whole.length;
+    box.innerHTML = html`${p.kept.length ? html`<div class="note" id="pf-kept" style="margin-bottom:10px"><div><b>${plural(p.kept.length, 'purchase')} will be kept.</b>${few(p.kept, function (x) { return html`<div class="small">${pno(x.P.doc.no)} has ${x.it.num ? pad7(x.it.num) : 'a card'} in stream ${sno(x.it.sale.no)}. Take it out of the stream first.</div>`; })}</div></div>` : ''}
+      <div class="row" id="pf-pick"><b>${plural(w, 'purchase')} ticked</b><span class="muted">${plural(p.go.length, 'card')}, ${money(p.off)}</span><button type="button" class="btn danger" id="pf-del" data-act="pf-delete" ${raw(w ? '' : 'disabled')}>Delete ${plural(w, 'purchase')}</button><button type="button" class="btn quiet" data-act="pf-clear">Untick all</button></div>`.s;
+  },
   update: function () {
-    var f = this.f, words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-    var list = S.plist.filter(function (P) {
+    if (this.busy) return;
+    var f = this.f, words = f.q.toLowerCase().split(/\s+/).filter(Boolean), sel = this.sel, w = S.canWrite;
+    var list = this.shown = S.plist.filter(function (P) {
       var p = P.doc;
       if (f.channel && p.channel !== f.channel) return false;
       if (f.state && P.state !== f.state) return false;
@@ -4341,9 +4389,11 @@ VIEWS.purchases = {
     });
     var paid = list.reduce(function (s, P) { return s + P.cost.paid; }, 0);
     $('#pf-count').textContent = plural(list.length, 'purchase') + ', ' + money(paid) + ' paid';
-    $('#pf-body').innerHTML = (list.length ? html`<table class="tbl">${PURCHASE_HEAD}<tbody>${list.slice(0, 100).map(purchaseRow)}</tbody></table>${list.length > 100 ? html`<div class="empty">Showing the newest 100 of ${list.length.toLocaleString('en-US')}. Search or filter above to find an older one.</div>` : ''}`
+    $('#pf-body').innerHTML = (list.length ? html`<table class="tbl">${w ? raw(PURCHASE_HEAD.s.replace('<tr>', '<tr><th style="width:44px"><label class="pf-tick"><input type="checkbox" id="pf-all" aria-label="Tick all purchases shown"></label></th>')) : PURCHASE_HEAD}<tbody>${list.slice(0, 100).map(function (P) { return purchaseRow(P, w ? html`<td><label class="pf-tick"><input type="checkbox" class="pf-on" data-pid="${P.id}" aria-label="Tick ${pno(P.doc.no)}" ${raw(sel[P.id] ? 'checked' : '')}></label></td>` : null); })}</tbody></table>${list.length > 100 ? html`<div class="empty">Showing the newest 100 of ${list.length.toLocaleString('en-US')}. Search or filter above to find an older one.</div>` : ''}`
       : S.plist.length ? html`<div class="empty">No purchases match.</div>`
       : html`<div class="empty"><b>No purchases yet</b><span>Record the first one to get started.</span><a class="btn pri" href="#buy">New purchase</a></div>`).s;
+    Object.keys(sel).forEach(function (id) { if (!S.pById[id]) delete sel[id]; });
+    this.bar();
   }
 };
 
@@ -4496,7 +4546,7 @@ VIEWS.items = {
     var f = this.f, self = this;
     this.limit = 100;
     el.innerHTML = html`<div class="vh"><div><h1>Items</h1><p class="sub">Every card, pack and lot ever bought, with its full cost.</p></div>
-        <div class="row"><button class="btn" data-act="export-items">Export this list</button></div></div>
+        <div class="row">${S.canWrite ? html`<a class="btn quiet" href="#wipe">Delete a range</a>` : ''}<button class="btn" data-act="export-items">Export this list</button></div></div>
       <div class="panel"><div class="ph"><div class="row grow">
         <input type="search" id="if-q" placeholder="Search player, set, number, cert or seller" aria-label="Search items" value="${f.q}" style="max-width:340px">
         <select id="if-kind" aria-label="Type" style="width:auto">${opt('', 'All types', f.kind)}${Object.keys(C.KIND_LABEL).map(function (k) { return opt(k, C.KIND_LABEL[k], f.kind); })}</select>
@@ -7003,6 +7053,8 @@ async function readSheetFile(file) {
 }
 function colLetter(i) { var s = ''; for (i = i + 1; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; }
 
+// the first six of a list, and how many more there are
+var few = function (list, fn) { return html`${list.slice(0, 6).map(fn)}${list.length > 6 ? html`<div class="small muted">and ${(list.length - 6).toLocaleString('en-US')} more</div>` : ''}`; };
 VIEWS.upload = {
   st: null, built: null, plan: null, busy: false, done: null, err: '',
   mount: function (el) {
@@ -7158,7 +7210,6 @@ VIEWS.upload = {
     if (from <= 2) { this.more = 0; this.drawSports(); }
     var n = p.fresh.length, needNums = 0, ex = S.examples;
     p.fresh.forEach(function (f) { Object.keys(f.doc.items).forEach(function (id) { var it = f.doc.items[id]; if (it.status === 'stock' && !it.num) needNums++; }); });
-    var few = function (list, fn) { return html`${list.slice(0, 6).map(fn)}${list.length > 6 ? html`<div class="small muted">and ${(list.length - 6).toLocaleString('en-US')} more</div>` : ''}`; };
     var gs = Object.keys(b.groups).map(Number).filter(Boolean).sort(function (x, y) { return x - y; }), ns = b.noSport;
     $('#up-3').innerHTML = html`<div class="ph"><h2>4. Load</h2></div>
       <div class="pb">${ns.length && n ? html`<div class="note" id="up-nosport" style="margin-bottom:14px"><div><b>${ns.length === 1 ? '1 card has no sport yet.' : ns.length.toLocaleString('en-US') + ' cards have no sport yet.'}</b> Pick one in the list above, or the sticker prints G? and the card has no bin.</div></div>` : ''}<div class="grid"><label class="f c6"><span>Where are these cards now</span><select data-up="inHand" id="up-inHand"><option value="yes" ${raw(st.inHand ? 'selected' : '')}>In hand: give each one a number now</option><option value="no" ${raw(st.inHand ? '' : 'selected')}>Still on the way: number them when they arrive</option></select></label></div>
@@ -7260,6 +7311,166 @@ ACT['up-load'] = async function () {
   }
 };
 ACT['up-labels'] = function () { var v = VIEWS.upload; if (!v.done) return; VIEWS.labels.pick = v.done.ids.slice(); VIEWS.labels.all = true; location.hash = 'labels'; };
+
+/* ------------------------------------------------ deleting many at once (rules D2, D3)
+   D2 (owner 2027-01-01: "easily bulk delete ranges"): cards are picked by sticker number. Everything that would go is listed
+   first. A card in a stream is held back, and so is a lot while cards taken out of it stay. A purchase that loses every card
+   goes with them.
+   D3 (owner, the same night: "bulk delete purchases because i uploaded them wrong"): purchases are ticked on the Purchases
+   list. One with a card in a stream is kept whole.
+   Either way the numbers are never given out again, and what was deleted can be put back from the same screen until the next
+   delete there or until the page is closed. */
+function wipePlan(hit) {
+  var ids = {}, held = [], go = [];
+  hit.forEach(function (it) { ids[it.id] = true; });
+  hit.forEach(function (it) { if (it.sale) { held.push({ it: it, why: 'In stream ' + sno(it.sale.no) }); ids[it.id] = false; } });
+  hit.forEach(function (it) {
+    if (!ids[it.id]) return;
+    if ((it.kids || []).some(function (k) { return !ids[k.id]; })) { held.push({ it: it, why: 'Cards taken out of it are staying' }); ids[it.id] = false; return; }
+    go.push(it);
+  });
+  var byP = {}, whole = [], part = [], off = 0; go.forEach(function (it) { (byP[it.pid] = byP[it.pid] || []).push(it); });
+  Object.keys(byP).forEach(function (pid) {
+    var P = S.pById[pid], out = {}; byP[pid].forEach(function (it) { out[it.id] = true; });
+    if (byP[pid].length === P.items.length) { whole.push(pid); off += P.cost.allIn; return; }
+    part.push(pid);
+    var doc = Object.assign({}, P.doc, { items: {} }); Object.keys(P.doc.items).forEach(function (id) { if (!out[id]) doc.items[id] = P.doc.items[id]; });
+    off += P.cost.allIn - C.costPurchase(doc).allIn;
+  });
+  var order = function (a, b) { return (a.num || 1e9) - (b.num || 1e9) || (a.P.doc.no || 0) - (b.P.doc.no || 0) || C.lineOrder(a, b); };
+  go.sort(order); held.sort(function (a, b) { return order(a.it, b.it); });
+  var listed = 0; Object.keys(S.lists || {}).forEach(function (l) { var rows = (S.lists[l] || {}).rows || {}; Object.keys(rows).forEach(function (k) { if (rows[k] && ids[rows[k].iid]) listed++; }); });
+  return { go: go, held: held, byP: byP, whole: whole, part: part, off: off, listed: listed };
+}
+// ask once more, then delete. o.plan() is worked out again on the press, so nothing goes that was not on the screen.
+function wipeAsk(v, o) {
+  if (v.busy || !needWrite()) return;
+  var p = o.plan(); if (!p.go || !p.go.length && !p.whole.length) return;
+  var n = p.go.length, what = o.what(p), nums = p.go.map(function (i) { return i.num; }).filter(Boolean), key = function (q) { return q.go.map(function (i) { return i.id; }).sort().join() + '|' + q.whole.slice().sort().join(); };
+  Modal.open({ title: 'Delete ' + what + '?', ok: 'Delete ' + what,
+    body: html`<p>${o.more ? o.more(p) + ' ' : ''}${nums.length ? 'Sticker numbers ' + (nums.length > 1 ? pad7(nums[0]) + ' to ' + pad7(nums[nums.length - 1]) : pad7(nums[0])) + '. ' : ''}${money(p.off)} comes off your total spent.</p>
+      <p class="small muted">Use this for tests and mistakes. For real cards that were sent back or lost, open the card and change its status instead, so the history stays. Deleted numbers are never given out again.</p>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="wp-sure"> Yes, delete ${what}</label>`,
+    mount: function (m) { var ok = $('button[type=submit]', m), box = $('#wp-sure', m); ok.disabled = true; box.addEventListener('change', function () { ok.disabled = !box.checked; }); },
+    submit: async function (m) {
+      if (!$('#wp-sure', m).checked) throw userError('Tick the box to confirm.');
+      var want = key(p); p = o.plan();
+      if (!p.go || key(p) !== want) { v.redo(); throw userError('Something changed while this was open. Close this and check the list again.'); }
+      var undo = { docs: {}, items: {} }, gone = 0, goneP = 0, pids = p.whole.concat(p.part), fail = null;
+      v.busy = true; App.hold(true);
+      try {
+        for (var i = 0; i < pids.length; i++) {
+          var pid = pids[i], list = p.byP[pid] || [], src = S.purchases[pid]; if (!src) continue;
+          if (i < p.whole.length) { await gentle(function () { return Store.removePurchase(pid); }); undo.docs[pid] = clone(src); goneP++; }
+          else {
+            var ids = list.map(function (x) { return x.id; }), had = {}, ns = list.map(function (x) { return x.num; }).filter(Boolean).sort(function (a, b) { return a - b; });
+            ids.forEach(function (id) { had[id] = clone(src.items[id]); });
+            await gentle(function () { return Store.dropItems(pid, ids, hEntry(plural(ids.length, 'card') + ' deleted' + (ns.length ? ': ' + numRange(ns) : ''))); });
+            undo.items[pid] = had;
+          }
+          gone += list.length;
+        }
+      } catch (e) { fail = e; }
+      finally { v.busy = false; App.hold(false); }
+      var said = o.said(gone, goneP);
+      if (goneP || gone) { v.done = { said: said, undo: undo, nums: nums.length > 0 }; o.after(); }
+      v.redo();
+      if (fail) throw goneP || gone ? userError('Stopped after ' + said + '. ' + Store.explain(fail)) : fail;
+      toast(said + ' deleted.');
+    } });
+}
+async function wipeUndo(v) {
+  var d = v.done; if (v.busy || !d || d.undone || !needWrite()) return;
+  v.busy = true; var say = $('#wp-say'); if (say) say.textContent = 'Putting them back…'; App.hold(true);
+  try {
+    var a = Object.keys(d.undo.docs), b = Object.keys(d.undo.items);
+    for (var i = 0; i < a.length; i++) { await gentle(function () { return Store.putPurchase(a[i], d.undo.docs[a[i]]); }); }
+    for (var j = 0; j < b.length; j++) { await gentle(function () { return Store.patchPurchase(b[j], { items: d.undo.items[b[j]], history: hEntry(plural(Object.keys(d.undo.items[b[j]]).length, 'card') + ' put back after a delete') }); }); }
+    d.undone = true; toast(d.said + ' put back.');
+  } catch (e) { toast(Store.explain(e), { bad: true }); }      // pressing Undo again goes on: each record is saved under its own id
+  finally { v.busy = false; App.hold(false); v.redo(); }
+}
+function wipeDone(d, act) {
+  return html`<div class="note go" id="wp-done"><div><b>${d.said} ${d.undone ? 'put back.' : 'deleted.'}</b><span>${d.undone ? 'The sticker numbers are the same as before.' : d.nums ? 'Throw away any stickers printed for them.' : ''}</span>
+    ${d.undone ? '' : html`<div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="${act}">Undo, put them back</button><span class="small muted" id="wp-say" role="status">Works until you delete something else or close the page.</span></div>`}</div></div>`;
+}
+
+VIEWS.wipe = {
+  rows: null, busy: false, done: null,
+  mount: function (el) {
+    if (!this.rows) this.rows = [['', '']];
+    el.innerHTML = html`<a class="crumb" href="#more">&larr; More</a>
+      <div class="vh"><div><h1>Delete a range</h1><p class="sub">Remove cards by their sticker numbers. You see every card before anything is deleted. To remove whole uploads, tick them on <a href="#purchases">Purchases</a>.</p></div></div>
+      ${S.canWrite ? html`<section class="panel" id="wp-1"></section><section class="panel" id="wp-2" hidden></section>` : html`<div class="note calm"><div>You can look at these records but not delete them.</div></div>`}`.s;
+    var self = this;
+    el.oninput = function (e) {
+      var k = e.target.getAttribute && e.target.getAttribute('data-wp'); if (!k || self.busy) return;
+      var m = /^(\d+)-(\d)$/.exec(k); if (m) { self.rows[+m[1]][+m[2]] = e.target.value; self.done = null; self.draw(); }
+    };
+    el.onkeydown = function (e) {        // a scan ends in Enter: go on to the next box
+      var k = e.target.getAttribute && e.target.getAttribute('data-wp'); if (e.key !== 'Enter' || !k) return;
+      e.preventDefault(); var all = $$('[data-wp]', el), n = all[all.indexOf(e.target) + 1]; if (n) { n.focus(); n.select(); }
+    };
+    if (S.canWrite) this.redo();
+  },
+  redo: function () { if ($('#wp-1')) { this.form(); this.draw(); } },
+  update: function () { if (S.canWrite && !this.busy) this.draw(); },
+  form: function () {
+    $('#wp-1').innerHTML = html`<div class="ph"><h2>1. Which numbers</h2></div><div class="pb">
+      ${this.rows.map(function (r, i) { return html`<div class="row" style="margin-bottom:10px"><label class="f"><span>From</span><input type="text" data-wp="${i}-0" id="wp-${i}-0" value="${r[0]}" autocomplete="off" placeholder="12" style="width:150px"></label>
+        <label class="f"><span>To</span><input type="text" data-wp="${i}-1" id="wp-${i}-1" value="${r[1]}" autocomplete="off" placeholder="60" style="width:150px"></label></div>`; })}
+      <div class="row"><button type="button" class="btn sm" data-act="wp-more">Add another range</button><span class="small muted">Type the numbers or scan the first and last sticker. Leave To empty for just one.</span></div></div>`.s;
+  },
+  work: function () {      // the typed ranges, and what is in them
+    var out = [], bad = '', read = function (v) { v = String(v).trim(); return v ? C.parseNumber(v) || -1 : 0; };
+    this.rows.forEach(function (r) {
+      var a = read(r[0]), b = read(r[1]);
+      if (!a && !b) return;
+      if (a < 0 || b < 0) bad = '“' + String(a < 0 ? r[0] : r[1]).trim() + '” is not a sticker number.';
+      else if (!a) bad = 'Fill in the From number.';
+      else if (b && b < a) bad = 'To is smaller than From.';
+      else out.push([a, b || a]);
+    });
+    if (bad || !out.length) return { bad: bad, empty: !bad };
+    return wipePlan(S.items.filter(function (it) { return it.num && out.some(function (r) { return it.num >= r[0] && it.num <= r[1]; }); }));
+  },
+  draw: function () {
+    var box = $('#wp-2'); if (!box) return;
+    if (this.done) { box.hidden = false; box.innerHTML = html`<div class="ph"><h2>2. ${this.done.undone ? 'Put back' : 'Deleted'}</h2></div><div class="pb">${wipeDone(this.done, 'wp-undo')}</div>`.s; return; }
+    var p = this.work();
+    box.hidden = !!p.empty;
+    if (p.empty) return;
+    if (p.bad) { box.innerHTML = html`<div class="ph"><h2>2. Check the list</h2></div><div class="pb"><p class="neg small" id="wp-bad" role="status">${p.bad}</p></div>`.s; return; }
+    var n = p.go.length, MAX = 200;
+    box.innerHTML = html`<div class="ph"><h2>2. Check the list</h2><span class="muted small" id="wp-count">${plural(n, 'card')} to delete</span></div><div class="pb">
+      ${p.held.length ? html`<div class="note" id="wp-held" style="margin-bottom:14px"><div><b>${plural(p.held.length, 'card')} will be kept.</b>${few(p.held, function (h) { return html`<div class="small">${h.it.num ? pad7(h.it.num) + ' ' : ''}${h.it.title}. ${h.why}.</div>`; })}</div></div>` : ''}
+      ${n ? html`<div class="scroll-x" style="max-height:420px;overflow:auto"><table class="tbl" id="wp-list"><thead><tr><th>Number</th><th>Card</th><th>Purchase</th><th>Status</th><th class="num">Cost</th></tr></thead>
+          <tbody>${p.go.slice(0, MAX).map(function (it) { return html`<tr><td>${it.num ? pad7(it.num) : ''}</td><td>${it.title}</td><td>${pno(it.P.doc.no)}<span class="t2">${it.P.doc.seller || it.P.doc.source || ''}</span></td><td>${ichip(it)}</td><td class="num">${it.status === 'void' ? '' : money(it.cost.total)}</td></tr>`; })}</tbody></table></div>
+        ${n > MAX ? html`<p class="small muted" style="margin-top:8px">and ${(n - MAX).toLocaleString('en-US')} more, up to ${pad7(p.go[n - 1].num)}.</p>` : ''}
+        <ul class="plain" style="margin-top:12px"><li><b>${money(p.off)}</b> comes off your total spent.</li>
+          ${p.whole.length ? html`<li>${plural(p.whole.length, 'purchase')} will be deleted completely.</li>` : ''}
+          ${p.part.length ? html`<li>${plural(p.part.length, 'purchase')} ${p.part.length === 1 ? 'keeps its' : 'keep their'} other cards.${p.part.some(function (pid) { var d = S.pById[pid].doc; return d.pricing === 'lot' || d.shipCents || d.taxCents || d.feeCents; }) ? ' Shipping and tax, or one price paid for the whole purchase, move onto the cards that stay.' : ''}</li>` : ''}
+          ${p.listed ? html`<li>${plural(p.listed, 'line')} on scan lists ${p.listed === 1 ? 'points' : 'point'} to these cards.</li>` : ''}</ul>
+        <div class="row" style="margin-top:14px"><button type="button" class="btn danger" id="wp-go" data-act="wp-go">Delete ${plural(n, 'card')}</button></div>`
+      : html`<p class="muted" id="wp-none">${p.held.length ? 'Nothing else is in this range.' : 'No cards on file in this range.'}</p>`}</div>`.s;
+  }
+};
+ACT['wp-more'] = function () { var v = VIEWS.wipe; if (v.busy) return; v.rows.push(['', '']); v.form(); $('#wp-' + (v.rows.length - 1) + '-0').focus(); };
+ACT['wp-go'] = function () {
+  var v = VIEWS.wipe;
+  wipeAsk(v, { plan: function () { return v.work(); }, what: function (p) { return plural(p.go.length, 'card'); }, said: function (n) { return plural(n, 'card'); }, after: function () { v.rows = [['', '']]; } });
+};
+ACT['wp-undo'] = function () { wipeUndo(VIEWS.wipe); };
+
+/* D3: the ticks on the Purchases list */
+ACT['pf-delete'] = function () {
+  var v = VIEWS.purchases;
+  wipeAsk(v, { plan: function () { return v.picked(); }, what: function (p) { return plural(p.whole.length, 'purchase'); },
+    more: function (p) { return plural(p.go.length, 'card') + ' in ' + (p.whole.length === 1 ? 'it' : 'them') + '.'; },
+    said: function (n, np) { return plural(np, 'purchase') + (n ? ' with ' + plural(n, 'card') : ''); }, after: function () { v.sel = {}; } });
+};
+ACT['pf-undo'] = function () { wipeUndo(VIEWS.purchases); };
+ACT['pf-clear'] = function () { var v = VIEWS.purchases; v.sel = {}; v.update(); };
 
 /* ------------------------------------------------ a bulk buy, entered by the box (rules G1 to G3) */
 
@@ -7369,7 +7580,7 @@ var HOWTO = [
   { t: 'A stream, from start to profit', to: 'sales', go: 'Open Sales', steps: ['Open Sales and press New stream before you go live. Set the fee.', 'Scan each card as it sells. The first scan is auction 1 and the number counts up by itself. If an auction had no card, press Skip a number. If two cards sold in one auction, press Another card in auction.', 'Scanning after the stream, with the cards out of order? Choose "I type each number", scan a card, then type the auction number written on it.', 'Numbers scanned or written down somewhere else? Press Add a list and paste them: sticker numbers alone, in the order they sold, or each with its auction number.', 'Count slipped by one? Press Shift auction numbers and move every card from that auction on in one go.', 'After the stream, press Load stream file and choose the orders file from TikTok Shop. Every auction gets its sold price.', 'No stream started yet? On the Sales screen, Read a stream file starts one from the file. A file that holds two streams asks which one to load.', 'Scanning after the stream from the file? Press Scan cards into the sheet. Every auction in the file is a row. Scan the card that sold in the first empty row, and the cursor drops to the next row by itself.', 'Sort out anything listed under No card yet or Needs a look, then press Finish stream. The Sales screen shows what each day made: cost of goods, sales, and the gain or loss.'] },
   { t: 'What did this stack cost?', to: 'lists', go: 'Open Scan to CSV', steps: ['Open Scan to CSV and start a list.', 'Scan each card. The list shows what each was bought for and the total.', 'Press Download for a spreadsheet of it. Nothing about the cards changes.'] },
   { t: 'Bring in a seller\'s sheet', to: 'upload', go: 'Open Upload a sheet', steps: ['Open Upload a sheet. Choose the CSV or Excel file, or paste the rows.', 'Check that the columns line up: card name, price, how many, seller.', 'Say whether the cards are in hand or on the way, then press Load.', 'Cards in hand get their numbers straight away. Print their stickers.'] },
-  { t: 'Remove a test or a mistake', to: 'purchases', go: 'Open Purchases', steps: ['Open More, then Purchases, and open the purchase.', 'Press Delete, tick the box, and press Delete for good. It is gone, and its numbers are never used again.', 'The example purchases that came with the tracker go all at once: More, Setup, Clear examples.', 'For a real purchase that went wrong, open the card and press Change status instead. Returned, Cancelled or Voided keeps its history.'] },
+  { t: 'Remove a test or a mistake', to: 'purchases', go: 'Open Purchases', steps: ['Open More, then Purchases, and open the purchase.', 'Press Delete, tick the box, and press Delete for good. It is gone, and its numbers are never used again.', 'Many at once: on Purchases, tick the wrong ones and press Delete. To remove only some cards, open More, then Delete a range. Undo puts them back while the page is open.', 'The example purchases that came with the tracker go all at once: More, Setup, Clear examples.', 'For a real purchase that went wrong, open the card and press Change status instead. Returned, Cancelled or Voided keeps its history.'] },
   { t: 'Find anything', to: 'home', go: 'Open Scan', steps: ['Scan a sticker in the box at the top of any screen to open that card: what it cost, where it is, and whether it sold.', 'Scan a shipping label to open that package.', 'Scan a place label to start moving cards there.', 'Or type a name, seller or order number and press Find.'] }
 ];
 VIEWS.help = {
